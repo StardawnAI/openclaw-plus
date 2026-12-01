@@ -152,7 +152,7 @@ export type CliSessionBinding = {
   sessionId: string;
   /** Last successful assistant boundary accepted by the backend's resume contract. */
   resumeCheckpointId?: string;
-  /** Resume with the backend's fork argument once, then clear before process start. */
+  /** Fork this source on resume until a distinct successor is saved. */
   forkNextResume?: true;
   /** Trust an explicitly attached CLI session even when auth, prompt, or MCP fingerprints drift. */
   forceReuse?: boolean;
@@ -729,6 +729,8 @@ export type InternalSessionEntryCore = SessionEntryCore & {
   sessionDiffBaselineCapture?: import("./session-diff-baseline-capture.js").SessionDiffBaselineCapture;
   /** Written only by committed graceful shutdown, consumed by the next startup. */
   resumeAfterRestart?: {
+    /** Backend execution that owns the interrupted work, when known. */
+    sourceRunId?: string;
     /** False retains only accepted inputs; the scheduler still owns the interrupted turn. */
     resumeTurn?: false;
     /** A direct chat turn in a visible spawned session, not the original delegated run. */

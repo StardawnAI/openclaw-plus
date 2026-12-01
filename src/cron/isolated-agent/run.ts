@@ -6,7 +6,8 @@ import { resolveDiagnosticModelResponse } from "../../agents/diagnostic-model-re
 import { findErrorProperty, isFailoverError } from "../../agents/failover/error.js";
 import { withPreparedModelRuntimePluginGenerationScope } from "../../agents/prepared-model-runtime-generation-scope.js";
 import {
-  createAgentRunRestartAbortError,
+  createAgentRunDirectAbortError,
+  isAgentRunRestartAbortReason,
   resolveAgentRunErrorLifecycleFields,
 } from "../../agents/run-termination.js";
 import { createAgentLifecycleTerminalBackstop } from "../../auto-reply/reply/agent-lifecycle-terminal.js";
@@ -44,9 +45,11 @@ import { getCurrentSessionControllerOwner } from "../../sessions/session-control
 import { finishReplyOperationBackend } from "../../sessions/session-controller.state.js";
 import { createLazyImportLoader } from "../../shared/lazy-promise.js";
 import { isCronWithinActiveHours } from "../active-hours.js";
+import { resolveCronConfigurationRefusal } from "../configuration-refusal.js";
 import { isCronExecutionIdle } from "../execution-idle.js";
 import { resolveCronOwnerTransferRecoveryError } from "../human-owner.js";
 import { CronOperatorSourceError } from "../operator-source-error.js";
+import { resolveCronRateLimitResetAt } from "../rate-limit-reset.js";
 import { CronSessionLifecycleClaimError } from "../run-authority.js";
 import { createCronRunDiagnosticsFromError, mergeCronRunDiagnostics } from "../run-diagnostics.js";
 import {
@@ -58,9 +61,13 @@ import {
   resolveCronAbortReasonText,
 } from "../service/execution-errors.js";
 import { isCronOneShotContinuationJob } from "../service/one-shot-schedule.js";
-import type { CronAgentExecutionPhaseUpdate, CronFailureNotificationDetail } from "../types.js";
+import type { CronAgentExecutionPhaseUpdate } from "../types.js";
 import type { CronRunExecutionParams } from "./run-execution.types.js";
-import { finalizeCronRun, resolveCronRecoveryClassification } from "./run-finalize.js";
+import {
+  finalizeCronRun,
+  resolveCronRecoveryClassification,
+  resolveCronRecoveryFailureDetail,
+} from "./run-finalize.js";
 import type { RunCronAgentTurnParams } from "./run-prepare-runtime.js";
 import { prepareCronRunContext, type PreparedCronRunContext } from "./run-prepare.js";
 import type { MutableCronSession } from "./run-session-state.js";
@@ -129,7 +136,12 @@ async function runCronIsolatedAgentTurnInTrace(
     preparation = await prepareCronRunContext({
       input: { ...params, abortSignal },
       isFastTestEnv,
-      onLifecycleInterrupt: () => lifecycleAbortController.abort(createAgentRunRestartAbortError()),
+      // The session controller names the cause (operator Stop, delete, reset, restart), as it
+      // does for its own effects; restart drains always pass the restart error.
+      onLifecycleInterrupt: (reason) =>
+        lifecycleAbortController.abort(
+          reason instanceof Error ? reason : createAgentRunDirectAbortError(),
+        ),
       runPrepared: runPreparedCronTurn,
     });
   } catch (err) {
@@ -149,6 +161,18 @@ async function runCronIsolatedAgentTurnInTrace(
         errorClassification: { kind: "session-conflict" },
         executionStarted: false,
         admissionDisposition: err.admissionDisposition,
+      };
+    }
+    // Stopped while queued or preparing: a cancellation. A restart keeps its own recovery.
+    if (
+      lifecycleAbortController.signal.aborted &&
+      !isAgentRunRestartAbortReason(lifecycleAbortController.signal.reason)
+    ) {
+      return {
+        status: "error",
+        error: abortReason(),
+        errorClassification: { kind: "aborted" },
+        executionStarted: false,
       };
     }
     throw err;
@@ -531,7 +555,9 @@ async function runCronIsolatedAgentTurnInTrace(
                 finalized.interruptedByRestart =
                   resolveAgentRunErrorLifecycleFields(undefined, abortSignal).stopReason ===
                   "restart";
-                if (finalized.interruptedByRestart) {
+                // A session-controller interrupt (Stop, delete, reset, restart) is a
+                // cancellation whatever terminal the runner reports; only restart retries.
+                if (finalized.interruptedByRestart || lifecycleAbortController.signal.aborted) {
                   finalized.errorClassification = { kind: "aborted" };
                   finalized.agentTerminal = undefined;
                 }
@@ -577,6 +603,9 @@ async function runCronIsolatedAgentTurnInTrace(
               const errorReason = findErrorProperty(err, (candidate) =>
                 isFailoverError(candidate) ? candidate.reason : undefined,
               );
+              const configurationRefusal = resolveCronConfigurationRefusal(
+                isCronLaneTimeout ? undefined : err,
+              );
               outcome = "error";
               outcomeError = error;
               const admissionDisposition =
@@ -605,29 +634,31 @@ async function runCronIsolatedAgentTurnInTrace(
                 // history and chat alert. Restart precedence is preserved: when the
                 // failure was an interrupted restart, errorClassification already wins
                 // and we omit the stall detail.
-                ...(!interruptedByRestart &&
-                recoveryClassification &&
-                recoveryClassification.trim().length > 0
-                  ? {
-                      failureNotificationDetail: {
-                        kind: "agent-stall",
-                        classification: recoveryClassification,
-                      } satisfies CronFailureNotificationDetail,
-                    }
-                  : {}),
-                ...(!isCronLaneTimeout &&
-                !interruptedByRestart &&
-                executionStarted &&
-                !admissionDisposition
-                  ? { agentTerminal: readAgentTerminalSnapshot(err) }
-                  : {}),
+                failureNotificationDetail: interruptedByRestart
+                  ? undefined
+                  : (configurationRefusal?.failureNotificationDetail ??
+                    resolveCronRecoveryFailureDetail(recoveryClassification)),
+                agentTerminal:
+                  !isCronLaneTimeout &&
+                  !interruptedByRestart &&
+                  executionStarted &&
+                  !admissionDisposition
+                    ? readAgentTerminalSnapshot(err)
+                    : undefined,
                 interruptedByRestart,
+                rateLimitResetAt: resolveCronRateLimitResetAt(err),
                 errorClassification:
                   err instanceof CronOperatorSourceError
                     ? { kind: "permanent" }
                     : err instanceof CronSessionLifecycleClaimError
                       ? { kind: "session-conflict" }
-                      : resolveCronAgentErrorClassification(terminalOutcome, errorReason),
+                      : interruptedByRestart || lifecycleAbortController.signal.aborted
+                        ? { kind: "aborted" }
+                        : resolveCronAgentErrorClassification(
+                            terminalOutcome,
+                            errorReason,
+                            configurationRefusal?.errorClassification,
+                          ),
                 executionStarted,
                 usage,
                 ...(admissionDisposition ? { admissionDisposition } : {}),

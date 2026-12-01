@@ -98,7 +98,7 @@ export type PreparedCronRunContext = Extract<
 type CronRunPreparationParams = {
   input: RunCronAgentTurnParams;
   isFastTestEnv: boolean;
-  onLifecycleInterrupt: () => void;
+  onLifecycleInterrupt: (reason?: unknown) => void;
 };
 
 export async function prepareCronRunContext(
@@ -579,7 +579,9 @@ async function resolveCronRunPreparation(params: CronRunPreparationParams) {
           });
 
         const skillsSnapshot = await resolveCronSkillsSnapshot({
-          workspaceDir,
+          workspaceDir: modelOwner.workspaceDir,
+          executionWorkspaceDir: selectedWorkspace.executionWorkspaceDir,
+          executionWorkspaceFileHost: selectedWorkspace.executionWorkspaceFileHost,
           config: admittedConfig,
           agentId,
           existingSnapshot: cronSession.sessionEntry.skillsSnapshot,
