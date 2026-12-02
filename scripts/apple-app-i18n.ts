@@ -886,15 +886,7 @@ export async function verifyAppleAppI18n() {
     }
   }
 
-  const [existingCatalogSource, nativeInventorySource] = await Promise.all([
-    readFile(path.join(ROOT, MACOS_CATALOG_PATH), "utf8"),
-    readFile(path.join(ROOT, NATIVE_SOURCE_PATH), "utf8"),
-  ]);
-  const macosBuild = buildMacosCatalog(
-    JSON.parse(existingCatalogSource) as Catalog,
-    parseNativeI18nInventory(nativeInventorySource),
-    [],
-  );
+  const macosBuild = await readAppleCatalogBuild(MACOS_CATALOG_PATH, buildMacosCatalog);
   const macosKeys = validateCatalog(MACOS_CATALOG_PATH, macosBuild.catalog);
 
   process.stdout.write(`apple-app-i18n: sourceMacosKeys=${macosKeys}\n`);
@@ -931,7 +923,6 @@ export async function compileMacosLocalizations(outputDir: string) {
   // cannot ship stale localization coverage before that refresh lands.
   await verifyAppleAppI18n();
   const catalog = (await readAppleCatalogBuild(MACOS_CATALOG_PATH, buildMacosCatalog)).catalog;
-  validateCatalog(MACOS_CATALOG_PATH, catalog);
   if (!catalog.strings) {
     throw new Error(`invalid Apple string catalog: ${MACOS_CATALOG_PATH}`);
   }

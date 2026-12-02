@@ -34,7 +34,6 @@ import { resolveRunNodeInputSignature } from "./lib/run-node-input-state.mts";
 import { preflightInstalledSourceArtifacts } from "./lib/source-update-artifact-preflight.mts";
 import { TSDOWN_PACKAGE_CONFIG_GROUP } from "./lib/tsdown-config-groups.mts";
 import { resolveTsdownDeclarationGeneratorInputs } from "./lib/tsdown-declaration-generator-inputs.mts";
-import { TSDOWN_MAX_OLD_SPACE_MB_ENV } from "./lib/tsdown-memory-admission.mts";
 import {
   TSDOWN_PACKAGE_OUTPUT_ROOTS,
   tsdownPackageOutputRoot,
@@ -415,7 +414,7 @@ function resolveBuildAllTsdownPlan(
   const plan = resolveTsdownBuildPlan({ ...params, env });
   return {
     // Direct Node steps need NODE_OPTIONS; tsdown descendants also need the frozen budget.
-    env: { ...plan.env, [TSDOWN_MAX_OLD_SPACE_MB_ENV]: String(plan.maxOldSpaceMb) },
+    env: plan.env,
     heapShortfall: plan.heapShortfall,
   };
 }

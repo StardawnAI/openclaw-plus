@@ -29,10 +29,8 @@ import {
   SessionWorkStartChangedError,
 } from "../../../config/sessions/work-start-error.js";
 import { readOwnNestedToolActivity } from "../../../sessions/nested-tool-activity.js";
-import type {
-  PersistedUserTurnMessage,
-  UserTurnTranscriptRecorder,
-} from "../../../sessions/user-turn-transcript.types.js";
+import type { PersistedUserTurnMessage } from "../../../sessions/user-turn-input.types.js";
+import type { UserTurnTranscriptRecorder } from "../../../sessions/user-turn-transcript.types.js";
 import { MODEL_FALLBACK_NOTICE_KIND } from "../../../shared/model-fallback-notice.js";
 import {
   isOpenClawDeliveryMirrorAssistantMessage,
@@ -588,7 +586,6 @@ export async function persistCompactedCurrentUserTurnReplay(params: {
     idempotencyKey: replayKey,
     display: false,
   };
-  // Submission resends this row in place; the next user append belongs to new input.
   await sessionManager.appendMessageAsync(replayed);
   activeSession.agent.state.messages = sanitizeCompactionReplayMessages(
     sessionManager.buildSessionContext().messages,

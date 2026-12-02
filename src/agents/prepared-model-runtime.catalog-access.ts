@@ -559,9 +559,8 @@ export function createPersistentModelCatalogAccess(
     if (pending || !published.inventory) {
       return;
     }
-    const now = Date.now();
     const providers = [...published.inventory.providers]
-      .filter(([, { expiresAt }]) => expiresAt !== undefined && expiresAt <= now)
+      .filter(([, { expiresAt }]) => expiresAt !== undefined && expiresAt <= Date.now())
       .map(([provider]) => provider);
     if (providers.length) {
       void acquireCatalog({ providerIds: providers, refresh: true }, "expiry").catch(
@@ -574,7 +573,7 @@ export function createPersistentModelCatalogAccess(
     trigger: "request" | "expiry" = "request",
   ): Promise<ModelCatalogSnapshot> => {
     assertCurrent();
-    // Expiry renews inventory without invalidating still-fresh sibling metadata feeds.
+    // Expiry renews in the background: no pending check, and fresh sibling feeds stay valid.
     const refreshResponses = options.refresh === true && trigger === "request";
     if (
       !options.refresh &&
@@ -626,7 +625,9 @@ export function createPersistentModelCatalogAccess(
       await current.promise.catch(() => undefined);
       return acquireCatalog(options, trigger);
     }
-    attempt.setPending(fullRefresh || providers.length ? providers : undefined);
+    if (trigger === "request") {
+      attempt.setPending(fullRefresh || providers.length ? providers : undefined);
+    }
     const providerIds = fullRefresh ? undefined : providers;
     // Each failed acquisition advances backoff once; worker recovery and rejection share it.
     let providerFailureRecorded = false;

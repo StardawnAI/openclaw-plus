@@ -46,7 +46,7 @@ it("resumes the unfinished keyed turn across accepted steering without growing i
             await submit();
             // The ingress has handed off this persisted steer; it no longer owns
             // a separate live pending request when recovery opens the next attempt.
-            steering.finishPendingInput!("interrupted");
+            steering.releasePendingInput!();
             await removeTrailingMidTurnPrecheckAssistantError({
               activeSession: session,
               sessionManager,
@@ -65,7 +65,7 @@ it("resumes the unfinished keyed turn across accepted steering without growing i
         expect(JSON.stringify(requests[2])).toContain("Also include the appendix");
         expect(JSON.stringify(requests[2])).toContain("Already read: use this completed result");
       } finally {
-        steering.finishPendingInput!("interrupted");
+        steering.finishPendingInput!("interrupted", "failed");
       }
     },
     { interruptedTurn: false, toolProgress: true },
@@ -132,7 +132,7 @@ it("saves the answer to steering that arrives while a compacted turn is resent i
           expect(sessionManager.getLeafEntry()?.id).toBe(entries.at(-1)!.id);
         });
       } finally {
-        followUp.finishPendingInput!("interrupted");
+        followUp.finishPendingInput!("interrupted", "failed");
       }
     },
     { interruptedTurn: false, toolProgress: true, compactedInput: true, admittedReceipt: true },

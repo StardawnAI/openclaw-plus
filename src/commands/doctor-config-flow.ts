@@ -22,7 +22,6 @@ import type { PreparedAgentDatabaseMigrationDiscovery } from "../infra/state-mig
 import type { LegacyStateMigrationStepReceipt } from "../infra/state-migrations.types.js";
 import { preparePluginDoctorContractModules } from "../plugins/doctor-contract-preparation.js";
 import { resolvePluginDoctorProviderRenames } from "../plugins/doctor-contract-registry.js";
-import { withPreparedPluginSetupRead } from "../plugins/plugin-setup-module.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { createPluginCapabilityConsentPrompter } from "../wizard/plugin-capability-consent.js";
 import type { AutomaticHeartbeatRepairAdmission } from "./doctor-automatic-heartbeat-repair.js";
@@ -38,6 +37,7 @@ import { doctorConfigRevision, finalizeDoctorConfigFlow } from "./doctor/finaliz
 import {
   applyLegacyCompatibilityStep,
   applyRetiredConfigStep,
+  collectAdditionalPluginIssueLines,
   prepareDoctorConfigReferenceSource,
 } from "./doctor/shared/config-flow-steps.js";
 import {
@@ -261,31 +261,12 @@ export async function loadAndMaybeMigrateDoctorConfig(params: {
       (target) => !blockedTargets.has(cronCodexRuntimePolicyTargetKey(target)),
     );
   }
-  const pluginLegacyIssues = await (async () => {
-    if (snapshot.parsed === snapshot.sourceConfig) {
-      return [];
-    }
-    const { findDoctorLegacyConfigIssues } =
-      await import("./doctor/shared/legacy-config-issues.js");
-    return runWithCurrentPluginMetadata(state.candidate, () =>
-      withPreparedPluginSetupRead(() =>
-        findDoctorLegacyConfigIssues(snapshot.parsed, snapshot.parsed),
-      ),
-    );
-  })();
-  const seenLegacyIssues = new Set(
-    snapshot.legacyIssues.map((issue) => `${issue.path}:${issue.message}`),
-  );
-  const pluginIssueLines = pluginLegacyIssues
-    .filter((issue) => {
-      const key = `${issue.path}:${issue.message}`;
-      if (seenLegacyIssues.has(key)) {
-        return false;
-      }
-      seenLegacyIssues.add(key);
-      return true;
-    })
-    .map((issue) => `- ${issue.path}: ${issue.message}`);
+  const pluginIssueLines =
+    snapshot.parsed === snapshot.sourceConfig
+      ? []
+      : await runWithCurrentPluginMetadata(state.candidate, () =>
+          collectAdditionalPluginIssueLines(snapshot),
+        );
   const legacyIssueLines = [...legacyStep.issueLines, ...pluginIssueLines];
   if (
     pluginIssueLines.length > 0 &&

@@ -273,8 +273,7 @@ async function authenticatePreparedNpmArtifactEvidence(params, revalidateOnRetur
   if (producerSha !== workflowSha) {
     requireValue(
       authenticated.qualification.candidateSha === sourceSha &&
-        // The current Q admits retained artifacts from an independently authenticated Q.
-        authenticated.qualification.qualificationSha === current.manifest.workflowSha &&
+        authenticated.qualification.qualificationSha === producerSha &&
         typeof authenticated.revalidateAuthority === "function",
       "Prepared npm Q != P adoption requires live candidate-owned qualification.",
     );
@@ -683,28 +682,25 @@ export async function selectUnpublishedPreparedNpmPackages(params) {
       sourcePackageJson: join(params.sourceRoot, entry.packageDir, "package.json"),
       outputDir: join(params.outputDir, entry.extensionId),
     });
-    const deferred = deferrals.some((deferral) => deferral.packageName === entry.packageName);
-    // The final roster runs after the plugin child completes. A missing version
-    // here is pending readback, not discovery of unpublished work.
-    const requireVisible = params.requirePublished && !deferred;
     const { alreadyPublished } = await verifyPreparedNpmRegistry({
       packageName: entry.packageName,
       version: entry.version,
       publishTags: [entry.publishTag],
       route: entry.route,
       tarballPath: qualified.tarballPath,
-      allowMissing: !requireVisible,
+      allowMissing: true,
       fetchImpl: params.fetchImpl,
-    }).catch((/** @type {unknown} */ error) => {
-      if (requireVisible && error instanceof NpmRegistryUnavailableError) {
-        throw new NpmRegistryUnavailableError(
-          `Plugin npm child completed; final roster readback for ${entry.packageName}@${entry.version}: ${error.message}`,
-          { cause: error },
-        );
-      }
-      throw error;
     });
-    if (!alreadyPublished && !deferred) {
+    requireValue(
+      alreadyPublished ||
+        !params.requirePublished ||
+        deferrals.some((deferred) => deferred.packageName === entry.packageName),
+      `${entry.packageName}@${entry.version}: final core publication requires the complete original plugin roster.`,
+    );
+    if (
+      !alreadyPublished &&
+      !deferrals.some((deferred) => deferred.packageName === entry.packageName)
+    ) {
       pending.push(entry);
     }
   }
@@ -762,8 +758,7 @@ async function verifyNpmRegistryPublication(params, tarball) {
     "Invalid prepared npm publication request.",
   );
   const deadlineMs = params.allowMissing === true ? undefined : npmRegistryReadbackDeadline();
-  const packageUrl = `https://registry.npmjs.org/${encodeURIComponent(params.packageName)}`;
-  const pendingMessage = `${params.packageName}@${params.version}: exact version is not visible at ${packageUrl}; verification pending. Retry readback, not publication.`;
+  const pendingMessage = `${params.packageName}@${params.version}: exact version is not visible yet; verification pending. Retry readback, not publication.`;
   let registry;
   let version;
   for (;;) {
@@ -772,7 +767,7 @@ async function verifyNpmRegistryPublication(params, tarball) {
     }
     registry = await fetchNpmRegistryPackumentWithRetry({
       packageName: params.packageName,
-      packageUrl,
+      packageUrl: `https://registry.npmjs.org/${encodeURIComponent(params.packageName)}`,
       fetchImpl: params.fetchImpl,
       deadlineMs,
     });

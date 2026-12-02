@@ -237,15 +237,15 @@ it("rebuilds the CLI history index only for a change to its own transcript", asy
       expect(await readIds(1)).toEqual(["steer"]);
       expect(builds).toHaveBeenCalledTimes(1);
 
-      await confirmPersistedSteerTargetRunId({
-        admission: { ...anchor, logicalTurnId: "steer", role: "user" },
-        targetRunId: "active-run",
-        nativeInputIdentity: {
+      await confirmPersistedSteerTargetRunId(
+        { ...anchor, logicalTurnId: "steer", role: "user" },
+        "active-run",
+        {
           importedFrom: "claude-cli",
           cliSessionId: fixture.nativeId,
           externalId: "accepted-input",
         },
-      });
+      );
       const after = readers.readHistoryRevision();
       expect(after.database).toBe(before.database);
       expect(after).toMatchObject({

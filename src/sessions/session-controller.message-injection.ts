@@ -16,6 +16,7 @@ import {
   MessageInjectionAuthorityError,
 } from "../auto-reply/reply/message-injection-authority.js";
 import { hasPromptImageInput } from "../media/prompt-image-input.js";
+import { recordRunInjectedInputDevice } from "../plugins/hook-requester-device.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import {
   replyMessageInjectionTargetOwner,
@@ -335,6 +336,7 @@ async function beginPreparedReplyMessageInjectionTarget(
     requesterToolAuthority,
     toolAuthorityPreparation,
     personalToolParticipant,
+    inputRequesterDeviceId,
     assertCurrent,
     allowPendingUserInputAnswer: requestedPendingUserInputAnswer,
     inboundAudio,
@@ -562,6 +564,8 @@ async function beginPreparedReplyMessageInjectionTarget(
     if (participantRecorded || !queueOptions?.isInboundUserMessage) {
       return;
     }
+    // Hooks keep reporting this run's device only while all human input came from it.
+    recordRunInjectedInputDevice(targetRunId, inputRequesterDeviceId);
     const participant = incomingOverlay
       ? {
           ...incomingOverlay,
@@ -600,9 +604,6 @@ async function beginPreparedReplyMessageInjectionTarget(
             : {}),
         }
       : {}),
-    onNativeInputCommitted: (identity) => {
-      nativeInputIdentity = identity;
-    },
     onQueueAccepted: (accepted) => {
       // Refuse only after ruling out uncertain question dispatch, which retains replay custody.
       if (accepted) {
@@ -610,6 +611,10 @@ async function beginPreparedReplyMessageInjectionTarget(
         recordParticipant();
         settleAcceptance(true);
       }
+    },
+    onNativeInputCommitted: (identity) => {
+      nativeInputIdentity = identity;
+      queueOptions?.onNativeInputCommitted?.(identity);
     },
   };
   const failed = (error: unknown): ReplyMessageInjectionOutcome => {
@@ -636,14 +641,10 @@ async function beginPreparedReplyMessageInjectionTarget(
           return { status: "indeterminate", errorMessage: result.errorMessage };
         }
         if (targetRunId) {
-          if (nativeInputIdentity) {
-            await userTurnTranscriptRecorder?.confirmSteerTargetRunIdForPersistence?.(
-              targetRunId,
-              nativeInputIdentity,
-            );
-          } else if (queueOptions?.waitForTranscriptCommit === true) {
-            await userTurnTranscriptRecorder?.confirmSteerTargetRunIdForPersistence?.(targetRunId);
-          }
+          await userTurnTranscriptRecorder?.confirmSteerTargetRunIdForPersistence?.(
+            targetRunId,
+            nativeInputIdentity,
+          );
         }
         return { status: "accepted" };
       })

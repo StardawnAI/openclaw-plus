@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { normalizeAgentModelRefForConfig } from "../../../src/config/model-input.js";
-import { createPrimaryModelExclusion } from "../lib/agents/display.ts";
+import { createPrimaryModelExclusion } from "../lib/agents/model-options.ts";
 import { mountSolid } from "../test-helpers/solid-render.tsx";
 import { flush, waitForSolid } from "../test-helpers/solid-settle.ts";
 import { MultiSelect } from "./multi-select.tsx";
@@ -202,9 +202,7 @@ it("preserves explicitly confirmed alias bindings on Enter", async () => {
   });
   await typeText(element, `backup, ${target}`);
   await pressKey(element, "Enter");
-  await waitForSolid(() =>
-    expect(props.onChange).toHaveBeenCalledExactlyOnceWith(["backup", target]),
-  );
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith(["backup", target]);
 });
 it("keeps a bare fallback separate from a real alternate model", async () => {
   const existing = "gpt-5.4-mini";
@@ -248,9 +246,7 @@ it("finds and selects a model by its displayed description", async () => {
     "Cafe\u0301 endpoint",
   );
   await pressKey(element, "Enter");
-  await waitForSolid(() =>
-    expect(props.onChange).toHaveBeenCalledExactlyOnceWith(["fixture/backup"]),
-  );
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith(["fixture/backup"]);
 });
 it("leaves composing input untouched until the operator confirms the completed value", async () => {
   const { element, props } = await createMultiSelect();

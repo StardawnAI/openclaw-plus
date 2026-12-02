@@ -361,24 +361,18 @@ run_update_smoke() {
 }
 
 
-# Only accept observed warnings from an old updater after JSON and fresh CLI
-# checks. Another executable on PATH or a fresh process warning is real skew.
+# Published 9.4 continues in its old process after a successful package swap.
+# Accept only the observed 9.4 -> 9.5 warning, after JSON and fresh CLI checks;
+# another executable on PATH or a fresh process warning is still real skew.
 verify_historical_self_update_warning() {
   local stderr="$1" outcome="$2" updater_status="$3"
-  # These published updaters re-read candidate-stamped config after the package
-  # swap: 2026.9.4 (#150757), and 2026.11.10 through 2026.11.12 after a recoverable
-  # post-install Doctor advisory (2026.11.12 observed in Release Checks 46354043922).
-  # Their shipped bytes cannot be changed.
-  case "$UPDATE_BASELINE_VERSION:$UPDATE_EXPECT_VERSION" in
-    2026.9.4:2026.9.5 | 2026.11.10:2026.11.11 | 2026.11.11:2026.11.12 | 2026.11.12:2026.11.13) ;;
-    *) return 1 ;;
-  esac
-  [[ "$PACKAGE_NAME" == "openclaw" &&
+  [[ "$PACKAGE_NAME" == "openclaw" && "$UPDATE_BASELINE_VERSION" == "2026.9.4" &&
+     "$UPDATE_EXPECT_VERSION" == "2026.9.5" &&
      "$outcome" == "applied" && "$updater_status" == "0" ]] || return 1
   local line warning_count=0
   while IFS= read -r line; do
     [[ "$line" == *"config was written by version"* ]] || continue
-    [[ "$line" == "Your OpenClaw config was written by version $UPDATE_EXPECT_VERSION, but this command is running $UPDATE_BASELINE_VERSION." ]] || return 1
+    [[ "$line" == "Your OpenClaw config was written by version 2026.9.5, but this command is running 2026.9.4." ]] || return 1
     warning_count=$((warning_count + 1))
   done <<<"$stderr"
   [[ "$warning_count" == "1" ]] || return 1
@@ -415,7 +409,7 @@ run_update_candidate() {
   local update_stderr
   update_stderr_file="$(mktemp)"
   local build_info installed_build_before
-  build_info="$(global_package_root)/dist/build-info.json"
+  build_info="$(quiet_npm root -g)/$PACKAGE_NAME/dist/build-info.json"
   installed_build_before="$(node -p 'require(process.argv[1]).buildId' "$build_info" 2>/dev/null || true)"
   set +e
   UPDATE_JSON="$(
@@ -493,43 +487,8 @@ if (!["applied", "already-current"].includes(expectedOutcome)) {
   throw new Error(`unknown expected update outcome ${expectedOutcome}`);
 }
 const noOp = expectedOutcome === "already-current";
-function verifyInstalledBuild(expectedBuild = process.env.INSTALLED_BUILD_BEFORE) {
-  const fs = require("node:fs");
-  const before = String(process.env.INSTALLED_BUILD_BEFORE || "");
-  const after = JSON.parse(fs.readFileSync(String(process.env.BUILD_INFO || ""), "utf8")).buildId;
-  if (!before || before !== expectedBuild || after !== before) {
-    throw new Error(`already-current update changed or omitted installed build identity: ${before} -> ${after}`);
-  }
-}
-
-// A CLI result can wrap the run record and still carry its own runId.
-const wrappedRun = noOp && Object.hasOwn(payload, "run");
-if (wrappedRun) {
-  const run = payload.run;
-  if (typeof payload.runId !== "string" || !payload.runId || run?.runId !== payload.runId) {
-    throw new Error("unexpected wrapped update run identity");
-  }
-  if (run.phase !== "finished" || run.status !== "skipped" || run.reason !== "already-current") {
-    throw new Error("expected terminal skipped already-current update run");
-  }
-  if (!expectedUrl || run.target?.tag !== expectedUrl || run.target.version !== expectedVersion ||
-      run.target.channel !== "stable" || run.target.kind !== "package") {
-    throw new Error("unexpected wrapped update run target");
-  }
-  if (run.before?.version !== baselineVersion || run.after?.version !== expectedVersion ||
-      run.before.buildId !== payload.before?.buildId || run.after.buildId !== payload.after?.buildId) {
-    throw new Error("wrapped update run versions or builds disagree with CLI result");
-  }
-  // The wrapped ledger marks its validation phase skipped on the no-op path.
-  if (!Array.isArray(run.steps) || run.steps.some((step) =>
-    typeof step?.step !== "string" ||
-    ["activating", "restarting", "package-swap", "global install swap"].includes(step.step) ||
-    (step.step === "validating" && step.status !== "skipped")
-  )) {
-    throw new Error("wrapped update run had malformed steps or validated or activated a release");
-  }
-} else if (noOp && typeof payload.runId === "string") {
-  // Release-aware updaters (src/update) can report the bare update run record.
+// Release-aware updaters (src/update) report their update run record instead.
+if (noOp && typeof payload.runId === "string") {
   if (payload.status !== "skipped" || payload.reason !== "already-current") {
     throw new Error(
       `expected skipped already-current update record, got ${JSON.stringify([payload.status, payload.reason, payload.phase])}`,
@@ -545,7 +504,12 @@ if (wrappedRun) {
   if (recordSteps.some((step) => ["validating", "activating"].includes(step?.step))) {
     throw new Error("already-current update record validated or activated a release");
   }
-  verifyInstalledBuild();
+  const fs = require("node:fs");
+  const before = String(process.env.INSTALLED_BUILD_BEFORE || "");
+  const after = JSON.parse(fs.readFileSync(String(process.env.BUILD_INFO || ""), "utf8")).buildId;
+  if (!before || after !== before) {
+    throw new Error(`already-current update changed or omitted installed build identity: ${before} -> ${after}`);
+  }
   console.log("Verified already-current no-op: artifact staged, installed build unchanged, no activation");
   process.exit(0);
 }
@@ -578,9 +542,7 @@ if (!updateStep) {
 if (Number(updateStep.exitCode ?? 1) !== 0) {
   throw new Error(`package install step failed: ${JSON.stringify(updateStep)}`);
 }
-if (typeof updateStep.command !== "string" || !(wrappedRun
-  ? updateStep.command.split(/\s+/).includes(expectedUrl)
-  : updateStep.command.includes(expectedUrl))) {
+if (typeof updateStep.command !== "string" || !updateStep.command.includes(expectedUrl)) {
   throw new Error(`package install step missing expected tgz URL: ${JSON.stringify(updateStep)}`);
 }
 if (noOp && !legacySameVersionApply) {
@@ -593,9 +555,6 @@ if (noOp && !legacySameVersionApply) {
   if (cleanupSteps.length > 1 || cleanupSteps.some((step) => Number(step.exitCode ?? 1) !== 0) ||
       steps.some((step) => !allowedNoOpSteps.has(step?.name))) {
     throw new Error("already-current update performed unexpected activation or maintenance steps");
-  }
-  if (wrappedRun) {
-    verifyInstalledBuild(payload.before.buildId);
   }
   console.log("Verified already-current no-op: package staged, installed build unchanged, no activation");
   process.exit(0);
@@ -625,7 +584,7 @@ NODE
 
   if [[ "$update_stderr" == *"config was written by version"* ]]; then
     if verify_historical_self_update_warning "$update_stderr" "$expected_outcome" "$update_status"; then
-      echo "WARN: published $UPDATE_BASELINE_VERSION updater emitted its old-process warning; fresh PATH and global install verified as $UPDATE_EXPECT_VERSION" >&2
+      echo "WARN: published 2026.9.4 updater emitted its old-process warning; fresh PATH and global install verified as 2026.9.5" >&2
     else
       echo "ERROR: openclaw update emitted a self-update version-skew warning" >&2
       return 1
