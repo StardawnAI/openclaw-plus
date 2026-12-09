@@ -1,10 +1,6 @@
 import { isContextOverflow } from "@openclaw/ai/internal/runtime";
 import { compactFromSource } from "../../../packages/agent-core/src/harness/compaction/compaction-assembly.js";
 import { parseCompactionDetails } from "../../../packages/agent-core/src/harness/compaction/compaction-details.js";
-import {
-  estimateMeasuredCompactionPrefix,
-  resolveColdCompactionInputScale,
-} from "../../../packages/agent-core/src/harness/compaction/compaction-preparation.js";
 import { formatSummaryInstructions } from "../../../packages/agent-core/src/harness/compaction/summarization-completion.js";
 import { prepareCompactionSummaryRequest } from "../../../packages/agent-core/src/harness/compaction/summary-checkpoint-prompt.js";
 import { InvalidSummaryOutputError, ok } from "../../../packages/agent-core/src/harness/types.js";
@@ -48,7 +44,7 @@ import {
   replayTokenBudget,
 } from "./compaction/request-budget.js";
 import { createCompactionRuntime } from "./compaction/runtime.js";
-import { createFixedRequestTokenEstimator } from "./context-token-pressure.js";
+import { createFreshLlmBoundaryTokenEstimator } from "./context-token-pressure.js";
 import type { WarmCompactionSummary } from "./extensions/compaction-events.types.js";
 import { generateSessionEntryId } from "./session-manager-id.js";
 import { withSessionManagerWrite } from "./session-manager-write-admission.js";
@@ -62,6 +58,8 @@ type CompactionReason = "manual" | "threshold" | "overflow";
 type AutomaticCompactionOptions = CompactionRequestConstraints & {
   onSummaryReady?: () => void;
   itemId?: string;
+  /** Keep only the newest turn, as `/compact` does when nothing else can be summarized. */
+  minimumTail?: true;
 };
 type CompactionWorkOutcome =
   | { status: "completed"; result: CompactionResult; tokensAfter: number }
@@ -200,11 +198,16 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
     await this.abort();
     const abortController = new AbortController();
     this.compactionAbortController = abortController;
-    const { itemId = generateSessionEntryId(), ...requestConstraints } = constraints ?? {};
+    const {
+      itemId = generateSessionEntryId(),
+      minimumTail,
+      ...requestConstraints
+    } = constraints ?? {};
     this.emit({ type: "compaction_start", reason: "manual", itemId });
 
     try {
-      const settings = this.settingsManager.getCompactionSettings();
+      const configured = this.settingsManager.getCompactionSettings();
+      const settings = minimumTail ? { ...configured, keepRecentTokens: 0 } : configured;
       let outcome: CompactionWorkOutcome;
       try {
         outcome = await this.runCompactionWork({
@@ -383,16 +386,28 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
         preparation.latestUnresolvedUserRequest,
       );
       const { warmSummary } = options;
-      const fixed = !warmSummary ? createFixedRequestTokenEstimator()(this.agent.state) : undefined;
-      const coldSizing = fixed
-        ? {
-            contextWindow: requestBudget?.contextWindow,
-            inputScale: resolveColdCompactionInputScale(
-              estimateMeasuredCompactionPrefix(this.agent.state.messages),
-              fixed.systemTokens + fixed.toolTokens,
-            ),
-          }
-        : undefined;
+      const messages = this.agent.state.messages;
+      const measured = warmSummary ? undefined : estimateContextTokens(messages);
+      const measuredIndex = measured?.lastUsageIndex;
+      const measuredResponse = measuredIndex != null ? messages[measuredIndex] : undefined;
+      // Use a measurement only from this summarizer route and the history it covered.
+      const summaryInputTokenScale =
+        measured &&
+        measuredIndex != null &&
+        measuredResponse?.role === "assistant" &&
+        measuredResponse.provider === model.provider &&
+        measuredResponse.model === model.id &&
+        measuredResponse.api === model.api
+          ? Math.max(
+              1,
+              measured.usageTokens /
+                createFreshLlmBoundaryTokenEstimator({
+                  systemPrompt: this.agent.state.systemPrompt,
+                  tools: this.agent.state.tools,
+                  safetyMargin: 1,
+                })({ messages: messages.slice(0, measuredIndex + 1), prompt: "" }),
+            )
+          : 1;
       const runCoreCompaction = () =>
         warmSummary
           ? // One warm request covers the history and any split turn.
@@ -422,10 +437,12 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
               options.signal,
               compactionThinkingLevel,
               this.agent.streamFn,
-              createCompactionRuntime(
-                (usage) => recordSessionModelUsage(this.sessionManager, usage),
-                coldSizing,
-              ),
+              {
+                ...createCompactionRuntime((usage) =>
+                  recordSessionModelUsage(this.sessionManager, usage),
+                ),
+                internalSummaryInputTokenScale: summaryInputTokenScale,
+              },
             );
       let result = await runCoreCompaction();
       // Automatic core compaction owns one retry for invalid summary output.

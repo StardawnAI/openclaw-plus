@@ -48,9 +48,10 @@ function normalizeOpenAIResponsesIdPart(value: string, prefix: "call_" | "fc_"):
 /** Same shaping `normalizeOpenAIResponsesToolCallIds` applies to a replayed `call_id`/`call_id|fc_id` pair. */
 export function normalizeOpenAIResponsesFunctionCallId(id: string): string {
   const { callId, itemId } = splitOpenAIFunctionCallPairing(id);
-  const normalizedCallId = OPENAI_RESPONSES_CALL_ID_RE.test(callId)
-    ? callId
-    : normalizeOpenAIResponsesIdPart(id, "call_");
+  const normalizedCallId = normalizeOpenAIResponsesIdPart(
+    itemId ? `${callId}|${itemId}` : callId,
+    "call_",
+  );
 
   if (!itemId) {
     return normalizedCallId;

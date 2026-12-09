@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
-import { LINUX_CA_BUNDLE_PATHS } from "../bootstrap/node-startup-env.js";
 import { resolveExecutableFromPathEnv } from "../infra/executable-path.js";
 import { isPathInside } from "../infra/path-guards.js";
 import { runExec } from "../process/exec.js";
@@ -328,20 +327,9 @@ export async function createNodeWorkerContainer(
       !isPathInside(bundleDir, certificatePath) &&
       !isPathInside(params.workspaceDir, certificatePath)
     ) {
-      // Older services persisted automatic system CA paths without provenance.
-      // Admit only the resolver's fixed system bundles, never arbitrary host paths.
-      if (
-        process.platform !== "linux" ||
-        !LINUX_CA_BUNDLE_PATHS.some(
-          (candidate) => candidate === containerEnv.NODE_EXTRA_CA_CERTS,
-        ) ||
-        !fs.statSync(certificatePath).isFile()
-      ) {
-        throw new Error(
-          "node worker container cannot access NODE_EXTRA_CA_CERTS outside its admitted bundle or session workspace; place the CA certificate in the session workspace",
-        );
-      }
-      args.push("--mount", bindMount(certificatePath, certificatePath, { readOnly: true }));
+      throw new Error(
+        "node worker container cannot access NODE_EXTRA_CA_CERTS outside its admitted bundle or session workspace; place the CA certificate in the session workspace",
+      );
     }
     containerEnv.NODE_EXTRA_CA_CERTS = certificatePath;
   }

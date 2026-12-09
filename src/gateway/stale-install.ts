@@ -249,15 +249,12 @@ function disarmInstallationLegacyTrial(observer: InstallationObserver): Promise<
       }
       const { announceReady, observeLegacyTrialReadiness, schedulePluginMaintenance } =
         await import("../update/gateway-trial.js");
-      observer.recoverTrialHistory ??= await observeLegacyTrialReadiness(
+      await announceReady(observer.running.buildId).finally(schedulePluginMaintenance);
+      observer.recoverTrialHistory = await observeLegacyTrialReadiness(
         observer.running.buildId,
         observer.root,
         observer.legacyTrial,
       );
-      const resident = await announceReady(observer.running.buildId);
-      if (resident || !observer.recoverTrialHistory) {
-        await schedulePluginMaintenance(resident);
-      }
       observer.legacyTrialChecked = true;
     })
     .finally(() => {

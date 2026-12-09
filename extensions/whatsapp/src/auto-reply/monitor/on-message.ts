@@ -355,7 +355,7 @@ export function createWebOnMessageHandler(params: {
             cfg,
             accountId: inboundPolicy.account.accountId,
             conversationId,
-            warn: (context, message) => params.replyLogger.warn(context, message),
+            warn: params.replyLogger.warn.bind(params.replyLogger),
           });
           logVerbose(
             `Dropping message from unregistered WhatsApp group ${conversationId}. Add the group JID to channels.whatsapp.groups, or add "*" there to admit all groups. Sender authorization still applies.`,

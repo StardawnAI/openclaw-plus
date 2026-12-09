@@ -56,7 +56,7 @@ it.each(["draining", "replacing"] as const)(
       await start.promise;
       await using nested = scopeLease(
         await acquire(input, {
-          ...(phase === "replacing" ? { pluginGeneration: parent.pluginGeneration } : {}),
+          pluginGeneration: parent.pluginGeneration,
           deriveRuntimePluginSelections: () => [],
         }),
       );

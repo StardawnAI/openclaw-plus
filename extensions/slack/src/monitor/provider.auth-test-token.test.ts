@@ -239,8 +239,6 @@ describe("auth.test boot call", () => {
     // Schema setup belongs to the fixture, outside the transport's deadline proof.
     beforeEach(() => void openOpenClawStateDatabase());
 
-    // Request deadlines are driven below by the test; the outer timeout also covers
-    // real provider startup and teardown on shared CI workers.
     it("settles and closes a real stalled startup auth request before degraded startup", async (context) => {
       const run = (async () => {
         const events: string[] = [];
@@ -314,7 +312,7 @@ describe("auth.test boot call", () => {
       })();
       context.onTestFinished(() => run);
       await run;
-    }, 30_000);
+    }, 5_000);
   });
 });
 

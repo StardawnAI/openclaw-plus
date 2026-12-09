@@ -77,7 +77,6 @@ export type PreparedCompactionPlan = {
   pendingEntryId?: string;
   requestBudget?: AgentCompactionPreparationOptions["requestBudget"];
   requestTokenLimit?: number;
-  coldInputScale: number;
   summaryReplayTokenBudget?: number;
   selections: {
     history: ConversationEntryDescriptor<PreparedCompactionMessageSource>[];

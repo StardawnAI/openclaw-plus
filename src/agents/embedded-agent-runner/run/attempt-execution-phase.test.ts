@@ -410,8 +410,12 @@ describe("runEmbeddedAttemptExecutionPhase", () => {
       const { admission } = fixture;
       const replacement = prepareSystemAgentRunAdmission({}, "run-1", "main", "compaction-test");
       const admittedRunContext = await admission.admit("embedded");
-      // Keep the measured prefix realistic while triggering the compaction threshold.
-      const model = { ...testModel, api: "compaction-test-api", contextWindow: 16_384 };
+      const model = {
+        ...testModel,
+        api: "compaction-test-api",
+        contextWindow: 16_384,
+        maxTokens: 1_024,
+      };
       const settingsManager = createAutoCompactionSettings();
       applyAgentCompactionSettingsFromConfig({
         settingsManager,
@@ -419,9 +423,10 @@ describe("runEmbeddedAttemptExecutionPhase", () => {
       });
       applyAgentAutoCompactionGuard({ settingsManager, compactionMode: "default" });
       const sessionManager = guardSessionManager(SessionManager.inMemory(), { runId: "run-1" });
+      // Give the calibrated cold summarizer real history behind the high usage measurement.
       sessionManager.appendMessage({
         role: "user",
-        content: `Remember Blue Heron. ${"Earlier project context. ".repeat(2_500)}`,
+        content: "Remember Blue Heron. " + "Blue Heron project notes. ".repeat(1_300),
         timestamp: 1,
       });
       sessionManager.appendMessage({
@@ -458,7 +463,7 @@ describe("runEmbeddedAttemptExecutionPhase", () => {
       streamMocks.streamSimple.mockImplementation((activeModel, _context, options) => {
         if (++requests === 1) {
           return createAssistantResultStream(
-            createAssistant(activeModel, "Blue Heron answer", "stop", model.contextWindow - 6),
+            createAssistant(activeModel, "Blue Heron answer", "stop", 13_000),
           );
         }
         const response = createAssistantMessageEventStream();
@@ -513,8 +518,13 @@ describe("runEmbeddedAttemptExecutionPhase", () => {
       );
       try {
         expect(session.autoCompactionEnabled).toBe(true);
-        await Promise.race([summaryStarted.promise, work]);
-        expect(session.isCompacting, JSON.stringify(ends)).toBe(true);
+        await Promise.race([
+          summaryStarted.promise,
+          work.then(() => {
+            throw new Error("Attempt finished before summarization: " + JSON.stringify(ends));
+          }),
+        ]);
+        expect(session.isCompacting).toBe(true);
         const entriesBefore = structuredClone(sessionManager.getEntries());
         const messagesBefore = structuredClone(session.messages);
         await retireAdmission();

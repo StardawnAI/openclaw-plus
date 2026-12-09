@@ -236,7 +236,6 @@ it.each([
           client: new MatrixClient("https://example.org", "synthetic-token"),
           startupMs: 0,
           queue,
-          shouldAwaitDecryption: async () => true,
           dispatch: handler,
         });
       const firstIngress = createIngress();

@@ -328,7 +328,7 @@ export type EmbeddedRunAttemptResult = {
     /** Only "overflow" may fail the turn; "maintenance" always continues it. */
     pressure: ContextPressure;
     source?: "mid-turn";
-    engineRequestedCompaction?: true;
+    engineCompactionRequested?: true;
     estimatedPromptTokens?: number;
     promptBudgetBeforeReserve?: number;
     overflowTokens?: number;
@@ -410,7 +410,7 @@ export type EmbeddedRunAttemptResult = {
   /** Presentation accepted for this attempt's ordinary final, never evidence of completion. */
   finalPresentation?: MessagePresentation;
   assistantTexts: string[];
-  /** A registered tool was requested as structured text without a native call. */
+  /** The final reply imitates a call without a native call; only an available tool can be retried. */
   textToolCallAttempt?: boolean;
   textToolCallName?: string;
   /** Immutable delivery facts prepared before a remote harness releases its file reader. */

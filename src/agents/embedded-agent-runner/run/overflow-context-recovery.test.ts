@@ -126,6 +126,51 @@ async function withRecovery(
   }
 }
 
+it("runs engine-requested budget compaction separately from overflow and continues the transcript", async () => {
+  const runId = "run-engine-request";
+  await withRecovery(SessionManager.inMemory(), runId, async (input) => {
+    try {
+      const compact = vi
+        .fn<ContextEngine["compact"]>()
+        .mockResolvedValueOnce({
+          ok: true,
+          compacted: true,
+          result: { summary: "done", tokensBefore: 1_000, tokensAfter: 200 },
+        })
+        .mockResolvedValueOnce({ ok: true, compacted: false });
+      input.contextEngine.compact = compact;
+      const resume = vi.fn();
+      const recovery = {
+        ...input,
+        attempt: makeAttemptResult({
+          preflightRecovery: {
+            route: "compact_only",
+            pressure: "maintenance",
+            source: "mid-turn",
+            engineCompactionRequested: true,
+          },
+        }),
+        prepareCurrentTranscriptRetry: resume,
+      };
+      await expect(recoverEmbeddedRunOverflow(recovery)).resolves.toEqual({ action: "retry" });
+      expect(compact).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          force: true,
+          reason: "budget",
+          runtimeContext: expect.objectContaining({ trigger: "budget" }),
+        }),
+      );
+      expect(isBoundaryMaintenanceDeclined(runId)).toBe(false);
+      await expect(recoverEmbeddedRunOverflow(recovery)).resolves.toEqual({ action: "retry" });
+      expect(isBoundaryMaintenanceDeclined(runId)).toBe(true);
+      expect(resume).toHaveBeenCalledTimes(2);
+      expect(input.state.overflowCompactionAttempts).toBe(0);
+    } finally {
+      clearBoundaryMaintenance(runId);
+    }
+  });
+});
+
 it.each(["frozen", "cache-ttl"] as const)(
   "restores %s tool bytes after attempt teardown before recovery",
   async (mode) => {
@@ -257,47 +302,4 @@ it("rejects a changed active transcript without losing a known compaction", asyn
     },
     "agent:main:session-1",
   );
-});
-
-it("runs an engine's requested budget compaction and continues the settled transcript after a noop", async () => {
-  const runId = "run-engine-requested-compaction";
-  try {
-    await withRecovery(SessionManager.inMemory(), runId, async (input) => {
-      const compact = vi.fn<ContextEngine["compact"]>().mockResolvedValue({
-        ok: true,
-        compacted: false,
-        reason: "nothing to compact",
-      });
-      input.contextEngine.compact = compact;
-      const prepareCurrentTranscriptRetry = vi.fn();
-      const markOwnedTranscriptRetry = vi.fn();
-      const outcome = await recoverEmbeddedRunOverflow({
-        ...input,
-        attempt: makeAttemptResult({
-          promptError: input.promptError,
-          promptErrorSource: "precheck",
-          preflightRecovery: {
-            engineRequestedCompaction: true,
-            pressure: "maintenance",
-            route: "compact_only",
-            source: "mid-turn",
-          },
-        }),
-        prepareCurrentTranscriptRetry,
-        markOwnedTranscriptRetry,
-      });
-      expect(outcome).toEqual({ action: "retry" });
-      expect(compact).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          force: true,
-          runtimeContext: expect.objectContaining({ trigger: "budget" }),
-        }),
-      );
-      expect(markOwnedTranscriptRetry).toHaveBeenCalledOnce();
-      expect(prepareCurrentTranscriptRetry).toHaveBeenCalledOnce();
-      expect(isBoundaryMaintenanceDeclined(runId)).toBe(true);
-    });
-  } finally {
-    clearBoundaryMaintenance(runId);
-  }
 });

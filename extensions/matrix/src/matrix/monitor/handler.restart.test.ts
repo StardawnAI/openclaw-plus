@@ -37,7 +37,6 @@ describe("Matrix inbound restart recovery", () => {
       client,
       startupMs,
       queue: createQueue(),
-      shouldAwaitDecryption: async () => true,
       dispatch,
     });
     const unbind = await client.bindSyncIngress(monitor.admitSync);

@@ -9,7 +9,7 @@ import type { PreemptiveCompactionRoute } from "./preemptive-compaction.types.js
 export type MidTurnPrecheckRequest = {
   /** Only "overflow" may fail the turn; "maintenance" always continues it. */
   pressure: ContextPressure;
-  engineRequestedCompaction?: true;
+  engineCompactionRequested?: true;
   route: Exclude<PreemptiveCompactionRoute, "fits">;
   estimatedPromptTokens: number;
   promptBudgetBeforeReserve: number;

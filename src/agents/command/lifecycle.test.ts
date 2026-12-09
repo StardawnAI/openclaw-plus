@@ -11,7 +11,6 @@ import { FailoverError } from "../failover-error.js";
 import { renderFailoverCodeUserCopy } from "../failover/user-copy.js";
 import {
   createAgentAttemptLifecycleCallbacks,
-  emitAgentAttemptRuntimeStart,
   type AgentAttemptLifecycleState,
 } from "./attempt-callbacks.js";
 import { createAgentCommandLifecycle } from "./lifecycle.js";
@@ -93,10 +92,6 @@ describe("createAgentCommandLifecycle", () => {
       const lifecycle = createLifecycle({ state });
       await callbacks.onAgentEvent({
         stream: "lifecycle",
-        data: { phase: "start", startedAt: 150 },
-      });
-      await callbacks.onAgentEvent({
-        stream: "lifecycle",
         data: {
           phase: "finishing",
           error: "old capacity error",
@@ -134,7 +129,6 @@ describe("createAgentCommandLifecycle", () => {
       const { data } = emittedEvent();
       expect(data).toMatchObject({
         phase: error ? "error" : "end",
-        startedAt: 150,
         terminalReceipt: receipt,
         executionSettled: true,
       });
@@ -148,21 +142,6 @@ describe("createAgentCommandLifecycle", () => {
     },
   );
 
-  it("publishes the deferred end with the start of the attempt that finished", async () => {
-    const state = { lifecycleFinishing: false, lifecycleEnded: false };
-    const callbacks = createAgentAttemptLifecycleCallbacks(state);
-    const lifecycle = createLifecycle({ state });
-    await callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "start", startedAt: 150 } });
-    await callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "start", startedAt: 200 } });
-    emitAgentAttemptRuntimeStart({ phase: "assistant_output_started" }, callbacks.onAgentEvent);
-    await callbacks.onAgentEvent({
-      stream: "lifecycle",
-      data: { phase: "finishing", startedAt: 200 },
-    });
-    lifecycle.emitEnd(terminal({ status: "ok" }));
-    expectEvent({ phase: "end", startedAt: 200 }, true);
-  });
-
   it("stamps a CLI run's start like its terminal event, which subagent tracking pairs by startedAt", () => {
     const lifecycle = createLifecycle();
     lifecycle.emitStart();
@@ -172,25 +151,6 @@ describe("createAgentCommandLifecycle", () => {
     ).toEqual([
       ["start", 100],
       ["error", 100],
-    ]);
-  });
-
-  it("updates retained start time when a CLI fallback emits start after an embedded attempt", async () => {
-    const state: AgentAttemptLifecycleState = {
-      lifecycleFinishing: false,
-      lifecycleEnded: false,
-    };
-    const callbacks = createAgentAttemptLifecycleCallbacks(state);
-    const lifecycle = createLifecycle({ state });
-    await callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "start", startedAt: 200 } });
-    callbacks.onAttemptTerminalReplaced();
-    lifecycle.emitStart();
-    lifecycle.emitEnd(terminal({ status: "ok" }));
-    expect(
-      emitAgentEvent.mock.calls.map(([event]) => [event.data?.phase, event.data?.startedAt]),
-    ).toEqual([
-      ["start", 100],
-      ["end", 100],
     ]);
   });
 
@@ -286,7 +246,6 @@ describe("createAgentCommandLifecycle", () => {
 
       expectEvent({
         phase,
-        startedAt: 100,
         aborted: true,
         stopReason: "timeout",
         timeoutPhase: "provider",

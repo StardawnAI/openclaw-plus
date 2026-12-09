@@ -8,10 +8,7 @@ import {
   prepareCompactionFloorFromFacts,
   renderCompactionFloor,
 } from "../../../packages/agent-core/src/harness/compaction/compaction-floor.js";
-import {
-  collectCompactionPreparationEntryFact,
-  resolveColdCompactionInputScale,
-} from "../../../packages/agent-core/src/harness/compaction/compaction-preparation.js";
+import { collectCompactionPreparationEntryFact } from "../../../packages/agent-core/src/harness/compaction/compaction-preparation.js";
 import { MAX_COMPACTION_SUMMARY_CHARS } from "../../../packages/agent-core/src/harness/compaction/compaction-summary-budget.js";
 import {
   collectConversationMessageFact,
@@ -214,8 +211,8 @@ export function prepareCompactionPlan(
       throw new Error("Prepared compaction lost its retained boundary");
     }
     const candidates = entries.map((entry, seq) => {
-      if (entry.placementResultIds === "invalid") {
-        throw new Error("Invalid background result placement marker");
+      if (entry.placementResultIds && "invalid" in entry.placementResultIds) {
+        throw new Error(entry.placementResultIds.invalid);
       }
       return {
         seq,
@@ -259,13 +256,8 @@ export function prepareCompactionPlan(
   if (work.status === "skipped") {
     return work;
   }
-  const {
-    historyEntryIndexes,
-    turnPrefixEntryIndexes,
-    firstKeptEntryIndex,
-    measuredPrefix,
-    ...preparation
-  } = work.preparation;
+  const { historyEntryIndexes, turnPrefixEntryIndexes, firstKeptEntryIndex, ...preparation } =
+    work.preparation;
   const select = (sequences: readonly number[]) =>
     sequences.flatMap((seq) => {
       const message = bySequence.get(seq)?.summary;
@@ -438,10 +430,6 @@ export function prepareCompactionPlan(
           }),
       pendingEntryId: work.pendingEntryId,
       requestBudget: work.requestBudget,
-      coldInputScale: resolveColdCompactionInputScale(
-        measuredPrefix,
-        fixedTokenPressure.systemTokens + fixedTokenPressure.toolTokens,
-      ),
       requestTokenLimit: work.requestTokenLimit,
       selections: {
         history: collectConversationRangeDescriptors(

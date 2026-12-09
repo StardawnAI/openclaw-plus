@@ -558,6 +558,7 @@ it.each([
 
 it("gives embedded pre-turn assembly the runtime context without transcript rewrites", async () => {
   const fixture = createFixture();
+  mocks.readEntry.mockResolvedValue(undefined);
   const assemble = vi.fn<ContextEngine["assemble"]>(async ({ messages }) => ({
     messages,
     estimatedTokens: 0,
@@ -568,11 +569,22 @@ it("gives embedded pre-turn assembly the runtime context without transcript rewr
     resolveActiveContextEnginePluginId: () => "probe-plugin",
   });
   Object.assign(fixture.input.setup, { effectiveCwd: "/tmp/s11-hierarchy/task" });
-  Object.assign(fixture.input.attempt, { contextTokenBudget: 64_000 });
+  Object.assign(fixture.input.attempt, {
+    contextTokenBudget: 64_000,
+    prompt: "What did we decide?",
+  });
   await prepareEmbeddedAttemptHistory(fixture.input, fixture.assertActive);
-  const runtimeContext = assemble.mock.calls[0]?.[0].runtimeContext;
+  expect(assemble).toHaveBeenCalledOnce();
+  const call = assemble.mock.calls[0];
+  assert(call);
+  const [{ runtimeContext, messages, prompt }] = call;
+  expect(prompt).toBe("What did we decide?");
+  expect(messages).toEqual(fixture.messages);
+  expect(fixture.agent.state.messages).toEqual(fixture.messages);
   expect(runtimeContext).toMatchObject({
     cwd: "/tmp/s11-hierarchy/task",
+    workspaceDir: "/tmp/s11-hierarchy",
+    sessionTarget: { agentId: "main", sessionId: "parent-session", sessionKey: "agent:main:main" },
     tokenBudget: 64_000,
     transcriptStorage: { kind: "sqlite" },
     llm: { complete: expect.any(Function) },

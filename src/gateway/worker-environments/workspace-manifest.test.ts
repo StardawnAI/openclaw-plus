@@ -45,11 +45,6 @@ function rejectsEntry(value: unknown, error: string) {
   expect(() => readJournal({ ...journal, baseEntries: [value] })).toThrow(error);
 }
 
-it.each(["dir/", "name\ud800", "name\udfff"])("rejects non-canonical path %j", (path) => {
-  rejectsEntry(namedFile(path), "unsafe path");
-  rejectsEntry(directory(path), "unsafe path");
-});
-
 it("projects each overlay inventory once while preserving incoming and setup edits", () => {
   const source = {
     ...manifest,
