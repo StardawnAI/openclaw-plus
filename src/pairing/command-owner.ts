@@ -13,7 +13,6 @@ type PairingCommandOwnerBootstrapResult = {
 /** Adds the approved sender as command owner only when no owner exists yet. */
 export async function bootstrapCommandOwnerFromPairing(params: {
   channel: PairingChannel;
-  accountId?: string;
   id: string;
 }): Promise<PairingCommandOwnerBootstrapResult> {
   const ownerEntry = formatCommandOwnerFromChannelSender(params);
