@@ -7,7 +7,10 @@ import {
   resolveDefaultAgentId,
 } from "../../agents/agent-scope-config.js";
 import { resolveAgentSessionDirsFromAgentsDirSync } from "../../agents/session-dirs.js";
-import { normalizeAgentIdStrict } from "../../routing/session-key.js";
+import {
+  normalizeAgentIdSelectorStrict,
+  normalizeAgentIdStrict,
+} from "../../routing/session-key.js";
 import { isSameOpenClawAgentDatabasePath } from "../../state/openclaw-agent-db.paths.js";
 import {
   resolveSessionStoreCompatibilityAgentId,
@@ -16,7 +19,10 @@ import {
 import { resolveStateDir } from "../paths.js";
 import type { OpenClawConfig } from "../types.openclaw.js";
 import { resolveAgentsDirFromSessionStorePath, resolveSessionStorePathCore } from "./paths.js";
-import { listSqliteTargetCandidatePathsForSessionStorePath } from "./session-sqlite-target-paths.js";
+import {
+  listSqliteTargetCandidatePathsForSessionStorePath,
+  resolveUnsuffixedSqliteTargetFromSessionStorePath,
+} from "./session-sqlite-target-paths.js";
 import {
   resolveSqliteTargetFromSessionStorePath,
   type SessionStoreRegistryRead,
@@ -138,6 +144,7 @@ export function resolveAllAgentSessionStoreTargetsSync(
     env?: NodeJS.ProcessEnv;
     agentIds?: ReadonlySet<string>;
     fixedStoreAgentIds?: ReadonlySet<string>;
+    onLegacyOnlyTarget?: (target: SessionStoreTarget) => void;
     registeredDatabases?: SessionStoreRegistryRead;
     readCandidates?: readonly SessionStoreReadCandidate[];
     readPaths?: CapturedSessionStorePaths;
@@ -206,6 +213,7 @@ function resolveAllAgentSessionStoreTargets(
     });
     return validatedStorePath ? [{ ...target, storePath: validatedStorePath }] : [];
   });
+  let nativeOwners: ReadonlyMap<string, string | undefined> | undefined;
   const discoveredTargets = agentsRoots.flatMap((agentsDir) => {
     try {
       const realAgentsRoot = getRealAgentsRoot(agentsDir);
@@ -232,7 +240,19 @@ function resolveAllAgentSessionStoreTargets(
         const target = validatedStorePath
           ? toDiscoveredSessionStoreTarget(sessionsDir, validatedStorePath)
           : undefined;
-        return target ? [target] : [];
+        if (!target) {
+          return [];
+        }
+        if (!recoveryCandidates) {
+          nativeOwners ??= resolveConfiguredAgentDatabaseOwners(cfg, env, false);
+          const database = resolveUnsuffixedSqliteTargetFromSessionStorePath(target.storePath);
+          const nativeOwner = nativeOwners.get(database.path);
+          if (nativeOwner && nativeOwner !== target.agentId) {
+            params.onLegacyOnlyTarget?.(target);
+            return [];
+          }
+        }
+        return [target];
       });
     } catch (err) {
       if (shouldSkipDiscoveryError(err)) {
@@ -274,7 +294,7 @@ export function resolveAgentSessionStoreTargets(
   params: SessionStoreTargetReadOptions & { sqliteOnly?: boolean },
 ): SessionStoreTarget[] {
   const env = params.env ?? process.env;
-  const normalized = normalizeAgentIdStrict(agentId);
+  const normalized = normalizeAgentIdSelectorStrict(agentId);
   if (!normalized.ok) {
     return [];
   }
@@ -374,20 +394,45 @@ export function resolveConfiguredAgentDatabaseCandidatePaths(
   cfg: OpenClawConfig,
   params: { env: NodeJS.ProcessEnv },
 ): string[] {
+  return resolveConfiguredAgentDatabaseCandidates(cfg, params)
+    .configuredAgentDatabaseCandidatePaths;
+}
+
+export function resolveConfiguredAgentDatabaseCandidates(
+  cfg: OpenClawConfig,
+  params: { env: NodeJS.ProcessEnv },
+) {
+  const nativeAgentDatabaseOwners = resolveConfiguredAgentDatabaseOwners(cfg, params.env, true);
+  return {
+    configuredAgentDatabaseCandidatePaths: [...nativeAgentDatabaseOwners.keys()],
+    nativeAgentDatabaseOwners,
+  };
+}
+
+function resolveConfiguredAgentDatabaseOwners(
+  cfg: OpenClawConfig,
+  env: NodeJS.ProcessEnv,
+  includeSiblings: boolean,
+) {
   const sessionAgentIds = listConfiguredSessionStoreAgentIds(cfg);
-  return [
-    ...new Set([
-      ...sessionAgentIds.flatMap((agentId) =>
-        listSqliteTargetCandidatePathsForSessionStorePath(
-          resolveSessionStorePathCore(cfg.session?.store, { agentId, env: params.env }),
-          agentId,
-        ),
-      ),
-      ...[...new Set([...sessionAgentIds, ...listGatewayOwnedAgentIds(cfg)])].map((agentId) =>
-        path.join(resolveAgentDir(cfg, agentId, params.env), "openclaw-agent.sqlite"),
-      ),
-    ]),
-  ];
+  const nativeAgentDatabaseOwners = new Map<string, string | undefined>();
+  for (const agentId of sessionAgentIds) {
+    const storePath = resolveSessionStorePathCore(cfg.session?.store, { agentId, env });
+    const candidates = includeSiblings
+      ? listSqliteTargetCandidatePathsForSessionStorePath(storePath, agentId)
+      : [resolveUnsuffixedSqliteTargetFromSessionStorePath(storePath).path];
+    for (const pathname of candidates) {
+      nativeAgentDatabaseOwners.set(pathname, undefined);
+    }
+  }
+  for (const agentId of new Set([...sessionAgentIds, ...listGatewayOwnedAgentIds(cfg)])) {
+    const pathname = path.join(resolveAgentDir(cfg, agentId, env), "openclaw-agent.sqlite");
+    nativeAgentDatabaseOwners.set(
+      pathname,
+      nativeAgentDatabaseOwners.has(pathname) ? undefined : agentId,
+    );
+  }
+  return nativeAgentDatabaseOwners;
 }
 
 export function resolveConfiguredAgentDatabaseTargets(
@@ -403,7 +448,7 @@ export function resolveConfiguredAgentDatabaseTargets(
   const { env } = params;
   let requested: string | undefined;
   if (params.agentId !== undefined) {
-    const normalized = normalizeAgentIdStrict(params.agentId);
+    const normalized = normalizeAgentIdSelectorStrict(params.agentId);
     if (!normalized.ok) {
       return [];
     }
@@ -452,7 +497,7 @@ export function isConfiguredAgentDatabaseTarget(
 }
 
 function normalizeExplicitAgentId(cfg: OpenClawConfig, requestedAgent: string): string {
-  const normalized = normalizeAgentIdStrict(requestedAgent);
+  const normalized = normalizeAgentIdSelectorStrict(requestedAgent);
   if (!normalized.ok) {
     return resolveConfiguredAgentId(cfg, requestedAgent);
   }
