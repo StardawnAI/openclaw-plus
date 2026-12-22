@@ -93,6 +93,39 @@ it("lists text and image for Gen-4.5, image only for Turbo, and video only for A
 });
 
 it.each([
+  ["gen4.5", "generate", 10],
+  ["gen4.5", "imageToVideo", 10],
+  ["gen4_turbo", "imageToVideo", 10],
+  ["veo3.1", "generate", 8],
+  ["veo3.1", "imageToVideo", 8],
+  ["veo3.1_fast", "generate", 8],
+  ["veo3.1_fast", "imageToVideo", 8],
+  ["veo3", "generate", 8],
+  ["veo3", "imageToVideo", 8],
+] as const)("submits %s %s at its advertised maximum", async (model, mode, expectedDuration) => {
+  const durationSeconds =
+    provider.catalogByModel?.[model]?.capabilities?.[mode]?.maxDurationSeconds;
+  assert(durationSeconds);
+  mockSuccessfulTask();
+  await generateVideoRuntime(
+    {
+      cfg: {},
+      prompt,
+      modelOverride: `runway/${model}`,
+      durationSeconds,
+      ...(mode === "imageToVideo"
+        ? { inputImages: [{ url: "https://example.com/frame.png" }] }
+        : {}),
+    },
+    { getProvider: () => provider, listProviders: () => [provider], getProviderEnvVars: () => [] },
+  );
+  expect(requireFirstPostJsonRecordRequest(postJsonRequestMock, "Runway").body).toMatchObject({
+    model,
+    duration: expectedDuration,
+  });
+});
+
+it.each([
   ["veo3.1", "imageToVideo", false, false],
   ["veo3.1_fast", "imageToVideo", false, false],
   ["veo3.1", "generate", false, false],
@@ -126,6 +159,41 @@ it.each([
     audio !== undefined && expectedAudio === undefined ? [{ key: "audio", value: audio }] : [],
   );
 });
+
+it.each([
+  ["gen4.5", true, 1],
+  ["gen4_turbo", true, 1],
+  ["gen4.5", false, 1],
+  ["gen4.5", true, 1.2],
+  ["gen4.5", true, 2],
+] as const)(
+  "reports the submitted duration for %s (image: %s, requested: %ss)",
+  async (model, image, durationSeconds) => {
+    mockSuccessfulTask();
+    const result = await generateVideoRuntime(
+      {
+        cfg: {},
+        prompt,
+        modelOverride: `runway/${model}`,
+        durationSeconds,
+        ...(image ? { inputImages: [{ url: "https://example.com/frame.png" }] } : {}),
+      },
+      { getProvider: () => provider, listProviders: () => [provider] },
+    );
+    expect(requireFirstPostJsonRecordRequest(postJsonRequestMock, "Runway").body).toMatchObject({
+      duration: 2,
+    });
+    expect(result.normalization?.durationSeconds).toEqual(
+      durationSeconds === 2 ? undefined : { requested: durationSeconds, applied: 2 },
+    );
+    if (durationSeconds !== 2) {
+      expect(result.metadata).toMatchObject({
+        requestedDurationSeconds: durationSeconds,
+        normalizedDurationSeconds: 2,
+      });
+    }
+  },
+);
 
 it("registers media-only API-key onboarding alongside video generation", async () => {
   expect(captured.modelCatalogProviders).toEqual([]);
@@ -391,4 +459,22 @@ testVideoGenerationDeadlines({
   model: "gen4.5",
   pendingStatus: "RUNNING",
   loadPlugin: async () => plugin,
+});
+
+it("reports the requested duration as ignored for Aleph 2 edits", async () => {
+  mockSuccessfulTask();
+  const result = await generateVideoRuntime(
+    {
+      cfg: {},
+      prompt,
+      modelOverride: "runway/aleph2",
+      inputVideos: [{ url: "https://example.com/input.mp4" }],
+      durationSeconds: 3,
+    },
+    { getProvider: () => provider, listProviders: () => [provider] },
+  );
+  expect(requireFirstPostJsonRecordRequest(postJsonRequestMock, "Runway").body).not.toHaveProperty(
+    "duration",
+  );
+  expect(result.ignoredOverrides).toEqual([{ key: "durationSeconds", value: 3 }]);
 });

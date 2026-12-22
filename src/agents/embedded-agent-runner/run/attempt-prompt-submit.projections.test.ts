@@ -1006,7 +1006,6 @@ describe("tool-result projection persistence at dispatch", () => {
       toolResultMaxChars: 4_000,
       toolResultPromptProjectionState: projectionState,
       trajectoryRecorder: null,
-      transcriptLeafId: null,
       transcriptPrompt: "read files",
       activeSession,
       persistToolResultProjections: async () => {

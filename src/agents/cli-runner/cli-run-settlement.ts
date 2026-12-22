@@ -392,6 +392,7 @@ export function buildBlockedCliRunResult(params: {
       finalAssistantVisibleText: message,
       finalAssistantRawText: message,
       livenessState: "blocked",
+      providerStarted: false,
       terminalReply: sanitizeAgentRunTerminalReply(message),
       error: {
         kind: "hook_block",
@@ -463,6 +464,7 @@ export function buildCliDeliveredFailure(params: {
       durationMs: Date.now() - context.started,
       systemPromptReport: context.systemPromptReport,
       terminalReply,
+      providerStarted: true,
       stopReason: "error",
       error: { kind: "incomplete_turn", message, fallbackSafe: false },
       ...buildCliExecutionMetadata(context, { result: "error", reason: message }),
@@ -732,6 +734,7 @@ export function buildCliRunResult(params: {
           }
         : {}),
       ...(output.toolSummary ? { toolSummary: output.toolSummary } : {}),
+      providerStarted: true,
       agentMeta: {
         sessionId: agentSessionId,
         provider: runParams.modelProvider ?? runParams.provider,

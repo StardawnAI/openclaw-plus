@@ -119,6 +119,7 @@ export function prepareReplyThinkingProfile(params: {
     modelId: params.model,
     runtime: params.agentRuntime,
     wireModelId: params.row?.id,
+    selectedModel: params.row,
     modelParams: params.row?.params,
     previous: params.previous,
     policy: params.previous?.policy,
@@ -163,6 +164,7 @@ export async function prepareModelSelectionRuntime(params: {
     | "agentRuntimeOverride"
     | "authProfileOverride"
     | "authProfileOverrideSource"
+    | "authProfileOverrideCompactionCount"
     | "modelProvider"
     | "providerOverride"
   >;

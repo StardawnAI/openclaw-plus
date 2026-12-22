@@ -85,6 +85,14 @@ const FAL_VIDEO_CONTROLS: Readonly<Record<string, FalVideoControls>> = {
   },
 };
 const FAL_VIDEO_MODELS = Object.keys(FAL_VIDEO_CONTROLS);
+// Only the listed endpoints have a known input contract. Custom paths may use
+// the same suffix and accept different reference types.
+const textToVideoModels = new Set(
+  FAL_VIDEO_MODELS.filter((model) => model.endsWith("/text-to-video")),
+);
+const imageToVideoModels = new Set(
+  FAL_VIDEO_MODELS.filter((model) => model.endsWith("/image-to-video")),
+);
 const SEEDANCE_REFERENCE_MAX_IMAGES = 9;
 const SEEDANCE_REFERENCE_MAX_VIDEOS = 3;
 const SEEDANCE_REFERENCE_MAX_AUDIOS = 3;
@@ -204,6 +212,12 @@ function resolveFalVideoModelCapabilities(
         maxInputAudios: SEEDANCE_REFERENCE_MAX_AUDIOS,
       }
     : {};
+  const textOnly = textToVideoModels.has(normalizeLowercaseStringOrEmpty(model));
+  const supportedImageRoles = reference
+    ? ["reference_image"]
+    : textOnly || isFalPromptOnlyVideoModel(model)
+      ? []
+      : undefined;
   return {
     ...base,
     generate: { ...base.generate, ...controls },
@@ -211,7 +225,8 @@ function resolveFalVideoModelCapabilities(
       ...base.imageToVideo,
       ...controls,
       ...referenceLimits,
-      enabled: normalizeLowercaseStringOrEmpty(model) !== HEYGEN_VIDEO_AGENT_MODEL,
+      enabled: !textOnly && normalizeLowercaseStringOrEmpty(model) !== HEYGEN_VIDEO_AGENT_MODEL,
+      ...(supportedImageRoles ? { supportedImageRoles } : {}),
     },
     videoToVideo: {
       ...base.videoToVideo,
@@ -219,6 +234,7 @@ function resolveFalVideoModelCapabilities(
       ...referenceLimits,
       ...(reference ? { maxInputVideos: SEEDANCE_REFERENCE_MAX_VIDEOS } : {}),
       enabled: reference,
+      ...(reference ? { supportedImageRoles } : {}),
     },
   };
 }
@@ -307,11 +323,7 @@ function buildFalVideoRequestBody(
 
   const input = req.inputImages?.[0];
   if (input) {
-    requestBody.image_url =
-      normalizeOptionalString(input.url) ??
-      (input.buffer
-        ? toImageDataUrl({ buffer: input.buffer, mimeType: input.mimeType })
-        : undefined);
+    requestBody.image_url = resolveFalReferenceUrl(input, "image/png", "reference image");
   }
   applyFalVideoControls(req, model, requestBody);
   return requestBody;
@@ -321,9 +333,10 @@ function validateFalVideoReferenceInputs(req: VideoGenerationRequest, model: str
   const imageCount = req.inputImages?.length ?? 0;
   const videoCount = req.inputVideos?.length ?? 0;
   const audioCount = req.inputAudios?.length ?? 0;
-  if (normalizeLowercaseStringOrEmpty(model) === HEYGEN_VIDEO_AGENT_MODEL) {
+  const id = normalizeLowercaseStringOrEmpty(model);
+  if (id === HEYGEN_VIDEO_AGENT_MODEL || textToVideoModels.has(id)) {
     const error = formatUnsupportedVideoReferenceInputError({
-      label: HEYGEN_VIDEO_AGENT_LABEL,
+      label: id === HEYGEN_VIDEO_AGENT_MODEL ? HEYGEN_VIDEO_AGENT_LABEL : `fal/${model}`,
       inputImageCount: imageCount,
       inputVideoCount: videoCount,
     });
@@ -355,6 +368,11 @@ function validateFalVideoReferenceInputs(req: VideoGenerationRequest, model: str
   }
   if (audioCount > 0) {
     throw new Error("fal video generation does not support audio reference inputs.");
+  }
+  if (imageCount === 0 && imageToVideoModels.has(id)) {
+    throw new Error(
+      `fal/${model} requires a starting image. Add an image or choose a text-to-video model.`,
+    );
   }
   if (imageCount > 1) {
     throw new Error("fal video generation supports at most one image reference.");
@@ -398,6 +416,7 @@ export function buildFalVideoGenerationProvider(): VideoGenerationProvider {
       enabled: true,
       ...buildFalVideoModeCapabilities(),
       maxInputImages: 1,
+      supportedImageRoles: ["first_frame"],
       maxInputImagesByModel: SEEDANCE_REFERENCE_MAX_IMAGES_BY_MODEL,
       maxInputAudiosByModel: SEEDANCE_REFERENCE_MAX_AUDIOS_BY_MODEL,
     },
@@ -427,6 +446,11 @@ export function buildFalVideoGenerationProvider(): VideoGenerationProvider {
             capabilities: isFalPromptOnlyVideoModel(model)
               ? { generate: modelCapabilities.generate }
               : modelCapabilities,
+            ...(textToVideoModels.has(model)
+              ? { modes: ["generate"] as const }
+              : imageToVideoModels.has(model)
+                ? { modes: ["imageToVideo"] as const }
+                : {}),
             ...(model === HEYGEN_VIDEO_AGENT_MODEL ? { label: HEYGEN_VIDEO_AGENT_LABEL } : {}),
           },
         ];

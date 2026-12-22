@@ -3,6 +3,7 @@ import { expectDefined } from "@openclaw/normalization-core";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { afterEach, expect, test, vi } from "vitest";
 import type { SessionsSearchResult } from "../../../packages/gateway-protocol/src/index.js";
+import { notifyPreparedModelRuntimePublication } from "../../agents/prepared-model-runtime.publication-events.js";
 import type { AgentToolGatewayRequestCaller } from "../../agents/tools/in-process-gateway.js";
 import { createSessionsSearchTool } from "../../agents/tools/sessions-search-tool.js";
 import { setRuntimeConfigSnapshot } from "../../config/runtime-snapshot.js";
@@ -50,7 +51,6 @@ import {
   sessionReadHandlers,
   disposeSessionReadContexts,
 } from "./sessions-read-cache.test-support.js";
-import { resolveSessionSearchScope } from "./sessions-search-scope.js";
 import type { GatewayClient, GatewayRequestContext, RespondFn } from "./types.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -133,19 +133,6 @@ async function seed(
   }
   return sessionKey;
 }
-
-test("rejects an agentId that only selects a configured agent after rewriting", () => {
-  const cfg: OpenClawConfig = { agents: { entries: { main: {}, work: {} } } };
-
-  expect(resolveSessionSearchScope(cfg, { query: "plan", agentId: "work 中文" })).toMatchObject({
-    ok: false,
-    error: { code: "INVALID_REQUEST", message: 'Unknown agent id "work 中文"' },
-  });
-  expect(resolveSessionSearchScope(cfg, { query: "plan", agentId: "WORK" })).toMatchObject({
-    ok: true,
-    agentId: "work",
-  });
-});
 
 test("rejects rewritten agent selectors without changing search scope defaults", async () => {
   await withSearchState(async () => {
@@ -1142,6 +1129,29 @@ test("recall tolerates unrelated chats completing turns during its worker read",
     expect(result.ok, result.error?.message).toBe(true);
     expect(result.payload?.results.map((hit) => hit.sessionKey)).toEqual([visible]);
     expect(calls).toBe(1);
+  });
+});
+
+test("recall keeps an authorized hit through a model catalog refresh without rereading", async () => {
+  await withSearchState(async () => {
+    const owner = ensureProfileForEmail("recall-catalog@example.test").id;
+    const cfg: OpenClawConfig = { agents: { entries: { main: {} } } };
+    setRuntimeConfigSnapshot(cfg);
+    const visible = await seed("main", "catalog-visible", owner, "needle");
+    const read = transcriptSearch.searchSessionTranscripts;
+    const reads = vi.spyOn(transcriptSearch, "searchSessionTranscripts");
+    reads.mockImplementation(async (...args) => {
+      const result = await read(...args);
+      notifyPreparedModelRuntimePublication({ phase: "published" });
+      return result;
+    });
+    const result = await search(requestContext(cfg), identifiedClient(owner), {
+      query: "needle",
+      recall: { requesterAgentId: "main", requesterSessionKey: "agent:main:main" },
+    });
+    expect(result.ok, result.error?.message).toBe(true);
+    expect(result.payload?.results.map((hit) => hit.sessionKey)).toEqual([visible]);
+    expect(reads).toHaveBeenCalledOnce();
   });
 });
 

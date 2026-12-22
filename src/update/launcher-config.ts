@@ -12,16 +12,9 @@ const SELECTOR =
 export function resolveLauncherConfig(): { config: string; stateDir: string } | undefined {
   const profile = parseCliProfileArgs(process.argv);
   const env = { ...process.env };
-  if (
-    !profile.ok ||
-    !(
-      profile.profile ||
-      isNamedProfile(env) ||
-      normalizeHomeDirValue(env.OPENCLAW_HOME) ||
-      env.OPENCLAW_STATE_DIR?.trim() ||
-      env.OPENCLAW_CONFIG_PATH?.trim()
-    )
-  ) {
+  const home = normalizeHomeDirValue(env.OPENCLAW_HOME);
+  const explicitPath = env.OPENCLAW_STATE_DIR?.trim() || env.OPENCLAW_CONFIG_PATH?.trim();
+  if (!profile.ok || !(profile.profile || isNamedProfile(env) || home || explicitPath)) {
     return undefined;
   }
   if (profile.profile) {
@@ -43,7 +36,7 @@ export function resolveLauncherConfig(): { config: string; stateDir: string } | 
     } catch {
       continue;
     }
-    if (SELECTOR.test(text)) {
+    if (SELECTOR.test(file === selection.config ? text : text.replace(/#.*$/gm, ""))) {
       return undefined;
     }
   }

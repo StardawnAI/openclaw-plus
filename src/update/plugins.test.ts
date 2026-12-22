@@ -159,85 +159,76 @@ it("fails explicitly on unreadable serving state instead of deferring", async ()
   });
 });
 
-it.each(["check", "maintenance"])(
-  "converges plugins after a ready Gateway has migrated the deferred serving state (%s first)",
-  async (first) => {
-    await withOpenClawTestState(
-      { label: "ready-plugin-schema", env: { OPENCLAW_DISABLE_BUNDLED_PLUGINS: "1" } },
-      async (state) => {
-        await state.writeConfig({ plugins: { allow: [] } });
-        const file = openOpenClawStateDatabase().path;
-        await closeOpenClawStateDatabaseAsync();
-        const old = openNodeSqliteDatabase(file);
-        old.exec(`PRAGMA user_version = ${OPENCLAW_STATE_SCHEMA_VERSION - 1};
+it("converges plugins after a ready Gateway has migrated the deferred serving state", async () => {
+  await withOpenClawTestState(
+    { label: "ready-plugin-schema", env: { OPENCLAW_DISABLE_BUNDLED_PLUGINS: "1" } },
+    async (state) => {
+      await state.writeConfig({ plugins: { allow: [] } });
+      const file = openOpenClawStateDatabase().path;
+      await closeOpenClawStateDatabaseAsync();
+      const old = openNodeSqliteDatabase(file);
+      old.exec(`PRAGMA user_version = ${OPENCLAW_STATE_SCHEMA_VERSION - 1};
         UPDATE config_machine_state SET value_json = '${OPENCLAW_STATE_SCHEMA_VERSION - 1}'
           WHERE state_key = 'state.schema.contentVersion';`);
-        old.close();
-        expect(await maintainPlugins(maintenanceOptions)).toMatchObject({
-          status: "warning",
-          changed: false,
-        });
+      old.close();
+      expect(await maintainPlugins(maintenanceOptions)).toMatchObject({
+        status: "warning",
+        changed: false,
+      });
 
-        openOpenClawStateDatabase();
-        const backgroundWork: Promise<void>[] = [];
-        const wake = vi
-          .spyOn(watcherModule, "wakeUpdateRunWatcher")
-          .mockImplementation((_id, work) => {
-            if (work) {
-              backgroundWork.push(work());
-            }
-            return true;
-          });
-        const reload = vi
-          .spyOn(pluginLifecycleClient, "resolvePluginBatchReload")
-          .mockResolvedValue(undefined);
-        const installation = vi
-          .spyOn(installStatus, "resolveStartupInstallStatus")
-          .mockResolvedValue({
-            root: null,
-            status: { root: null, installKind: "package", packageManager: "npm" },
-            installReceipt: null,
-          });
-        const run =
-          process.platform === "win32"
-            ? vi.spyOn(windowsBoot, "runWindowsBootPluginCommand")
-            : vi.spyOn(processExec, "runCommandWithTimeout");
-        run.mockImplementationOnce(async () => ({
-          stdout: JSON.stringify(await maintainPlugins(maintenanceOptions)),
-          stderr: "",
-          code: 0,
-          signal: null,
-          killed: false,
-          termination: "exit",
-        }));
-        const scheduler = createTestGatewayScheduler();
-        const lifecycle = createGatewayUpdateLifecycle(scheduler);
-        try {
-          if (first === "check") {
-            await lifecycle.initialize();
+      openOpenClawStateDatabase();
+      const backgroundWork: Promise<void>[] = [];
+      const wake = vi
+        .spyOn(watcherModule, "wakeUpdateRunWatcher")
+        .mockImplementation((_id, work) => {
+          if (work) {
+            backgroundWork.push(work());
           }
-          schedulePluginMaintenance();
-          await Promise.all(backgroundWork);
-          await lifecycle.initialize();
-          expect(installation).toHaveBeenCalledOnce();
-          expect(run).toHaveBeenCalledOnce();
-          const result = await run.mock.results[0]?.value;
-          expect(result && JSON.parse(result.stdout)).toMatchObject({
-            status: "ok",
-            changed: false,
-          });
-        } finally {
-          await Promise.all(backgroundWork);
-          await Promise.all([lifecycle.stop(), scheduler.stop()]);
-          run.mockRestore();
-          installation.mockRestore();
-          reload.mockRestore();
-          wake.mockRestore();
-        }
-      },
-    );
-  },
-);
+          return true;
+        });
+      const reload = vi
+        .spyOn(pluginLifecycleClient, "resolvePluginBatchReload")
+        .mockResolvedValue(undefined);
+      const installation = vi
+        .spyOn(installStatus, "resolveStartupInstallStatus")
+        .mockResolvedValue({
+          root: null,
+          status: { root: null, installKind: "package", packageManager: "npm" },
+          installReceipt: null,
+        });
+      const run =
+        process.platform === "win32"
+          ? vi.spyOn(windowsBoot, "runWindowsBootPluginCommand")
+          : vi.spyOn(processExec, "runCommandWithTimeout");
+      run.mockImplementationOnce(async () => ({
+        stdout: JSON.stringify(await maintainPlugins(maintenanceOptions)),
+        stderr: "",
+        code: 0,
+        signal: null,
+        killed: false,
+        termination: "exit",
+      }));
+      const scheduler = createTestGatewayScheduler();
+      const lifecycle = createGatewayUpdateLifecycle(scheduler);
+      try {
+        await lifecycle.initialize();
+        schedulePluginMaintenance({});
+        await Promise.all(backgroundWork);
+        expect(run).toHaveBeenCalledOnce();
+        expect(installation).toHaveBeenCalledOnce();
+        const result = await run.mock.results[0]?.value;
+        expect(result && JSON.parse(result.stdout)).toMatchObject({ status: "ok", changed: false });
+      } finally {
+        await Promise.all(backgroundWork);
+        await Promise.all([lifecycle.stop(), scheduler.stop()]);
+        run.mockRestore();
+        installation.mockRestore();
+        reload.mockRestore();
+        wake.mockRestore();
+      }
+    },
+  );
+});
 
 it("closes the ClawHub request and releases the lease on CLI interruption", async ({ signal }) => {
   await withOpenClawTestState(

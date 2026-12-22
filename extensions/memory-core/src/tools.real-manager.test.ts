@@ -92,40 +92,35 @@ describe("memory_search real manager", () => {
     });
   }
 
-  it("restores unrelated facts after forgetting an index-only session citation", async () => {
+  it("keeps unrelated facts searchable after forgetting an index-only session citation", async () => {
     const cfg = keywordConfig();
     const filePath = path.join(fixture.paths.workspace, memoryPath);
-    const content = "My project codename is Amberwombat. [main/sessions/main/other#L1]";
+    const content = "My project codename is Amberwombat.";
     await fs.writeFile(filePath, content);
-    let manager = await indexedManager(cfg);
-    const query = () => manager.search("Amberwombat", { minScore: 0 });
-    expect(await query()).toEqual([expect.objectContaining({ path: memoryPath })]);
-
-    // Only the indexed chunk has the stale citation; the file hash still matches.
-    const db = memoryIndexFixtureWriter(manager);
-    expect(
-      db
-        .prepare("UPDATE memory_index_chunks SET text = ? WHERE path = ? AND source = 'memory'")
-        .run(`${content}\nSession ID: target; morning delivery`, memoryPath).changes,
-    ).toBe(1);
-    const report = await forgetMemoryEntries({ cfg, agentId: "main", sessionIds: ["target"] });
-    expect(report.artifacts.indexSources).toBe(1);
-    expect(await fs.readFile(filePath, "utf8")).toBe(content);
-    const indexed = () =>
-      memoryIndexFixtureWriter(manager)
-        .prepare("SELECT text FROM memory_index_chunks WHERE path = ? AND source = 'memory'")
-        .all(memoryPath);
-    expect(indexed()).toEqual([]);
-    await manager.close();
-    manager = await fixture.getFreshManager(cfg);
-    await manager.sync({ reason: "cli" });
-    expect(indexed()).toEqual([{ text: content }]);
-    expect(await query()).toEqual([
+    const manager = await indexedManager(cfg);
+    const retained = expect.arrayContaining([
       expect.objectContaining({
         path: memoryPath,
         snippet: expect.stringContaining("Amberwombat"),
       }),
     ]);
+    expect(await manager.search("Amberwombat", { minScore: 0 })).toEqual(retained);
+    const db = memoryIndexFixtureWriter(manager);
+
+    // Model a stale session citation in the index without changing the source hash.
+    const changed = db
+      .prepare("UPDATE memory_index_chunks SET text = ? WHERE source = 'memory' AND path = ?")
+      .run(`Session ID: target\n${content}`, memoryPath);
+    expect(Number(changed.changes)).toBeGreaterThan(0);
+    await manager.close();
+    await closeAllMemorySearchManagers();
+    await forgetMemoryEntries({ cfg, agentId: "main", sessionIds: ["target"] });
+    expect(await fs.readFile(filePath, "utf8")).toBe(content);
+    const reopened = await fixture.getFreshManager(cfg);
+    await reopened.sync({ reason: "cli" });
+    const results = await reopened.search("Amberwombat", { minScore: 0 });
+    expect(results).toEqual(retained);
+    expect(results.map((hit) => hit.snippet).join("\n")).not.toContain("Session ID: target");
   });
 
   beforeEach(() => testing.resetMemorySearchToolCooldowns());

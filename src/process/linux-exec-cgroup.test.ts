@@ -415,6 +415,84 @@ it.each(["process", "descendant", "busy race", "missing reclaim", "partial recla
   },
 );
 
+it.each(["process", "descendant"])(
+  "pauses reclaim when a %s joins during teardown and resumes on idle",
+  async (kind) => {
+    vi.useFakeTimers();
+    await initializeGatewayExecCgroup("/state");
+    const directory = getAgentExecCgroup("rejoin")!;
+    const events = `${directory}/cgroup.events`;
+    const procs = `${directory}/cgroup.procs`;
+    const current = `${directory}/memory.current`;
+    fixture.files[events] = "populated 0\n";
+    fixture.files[procs] = "";
+    fixture.files[current] = String(2 * MiB);
+    fixture.write.mockClear();
+    fixture.write.mockImplementation(() => {
+      if (kind === "process") {
+        fixture.files[procs] = "123\n";
+        throw Object.assign(new Error("partial reclaim"), { code: "EAGAIN" });
+      }
+      fixture.files[events] = "populated 1\n";
+    });
+    const cleanup = reclaimAgentExecCgroup(directory);
+    await vi.runAllTimersAsync();
+    await cleanup;
+    expect(fixture.write).toHaveBeenCalledExactlyOnceWith(
+      `${directory}/memory.reclaim`,
+      String(2 * MiB),
+    );
+    expect(fixture.remove).not.toHaveBeenCalled();
+    expect(cleanupLog.info).toHaveBeenLastCalledWith(
+      expect.stringContaining("removed=0 skippedPopulated=1 errors=0 watching=1"),
+    );
+
+    fixture.files[events] = "populated 0\n";
+    fixture.files[procs] = "";
+    fixture.files[current] = "0";
+    watchers.get(events)?.emit("change", "change", "cgroup.events");
+    await vi.runAllTimersAsync();
+    expect(fixture.remove).toHaveBeenCalledExactlyOnceWith(directory);
+    expect(watchers.get(events)?.close).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["process", "descendant", "deadline"] as const)(
+  "rechecks %s before reclaim after reading memory.current",
+  async (change) => {
+    vi.useFakeTimers();
+    await initializeGatewayExecCgroup("/state");
+    const directory = getAgentExecCgroup("recheck")!;
+    const events = `${directory}/cgroup.events`;
+    const procs = `${directory}/cgroup.procs`;
+    fixture.files[events] = "populated 0\n";
+    fixture.files[procs] = "";
+    let reads = 0;
+    Object.defineProperty(fixture.files, `${directory}/memory.current`, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        reads++;
+        if (change === "process") {
+          fixture.files[procs] = "123\n";
+        } else if (change === "descendant") {
+          fixture.files[events] = "populated 1\n";
+        } else {
+          vi.advanceTimersByTime(250);
+        }
+        return String(32 * MiB);
+      },
+    });
+    fixture.write.mockClear();
+    const cleanup = reclaimAgentExecCgroup(directory);
+    await vi.runAllTimersAsync();
+    await cleanup;
+    expect(reads).toBe(1);
+    expect(fixture.write).not.toHaveBeenCalled();
+    expect(fixture.remove).toHaveBeenCalledTimes(change === "deadline" ? 1 : 0);
+  },
+);
+
 it("serializes reclamation across completed sessions", async () => {
   vi.useFakeTimers();
   await initializeGatewayExecCgroup("/state");

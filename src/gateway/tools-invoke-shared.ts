@@ -7,6 +7,7 @@ import { GatewayClientRequestError } from "../../packages/gateway-client/src/req
 import { ErrorCodes, errorShape } from "../../packages/gateway-protocol/src/index.js";
 import { runWithSessionMcpToolCallAuthority } from "../agents/agent-bundle-mcp-request-context.js";
 import { resolveAgentWorkspaceDir } from "../agents/agent-scope-config.js";
+import { executeAgentToolGate } from "../agents/agent-tool-availability.js";
 import { runBeforeToolCallHook } from "../agents/agent-tools.before-tool-call.js";
 import { getChannelAgentToolMeta } from "../agents/channel-tool-metadata.js";
 import { readEmbeddedMessageDeliveryFact } from "../agents/embedded-agent-message-delivery.js";
@@ -56,6 +57,7 @@ import {
   resolveOperatorRolePolicy,
   resolveOperatorRolePolicyForProfile,
 } from "./operator-role-policy.js";
+import { APPROVALS_SCOPE } from "./operator-scopes.js";
 import type { GatewayClient } from "./server-methods/shared-types.js";
 import { withOperatorToolGatewayAuthority } from "./server-plugin-in-process-dispatch.js";
 import { createSyntheticPluginRuntimeClient } from "./server-plugin-runtime-client.js";
@@ -328,6 +330,7 @@ async function invokeGatewayToolWithSignal(
           cfg: params.cfg,
           key: sessionKey,
           agentId: selectedAgentId,
+          signal: params.signal,
           assertActive: assertInvocationCurrent,
         })
       ).entry;
@@ -571,7 +574,7 @@ async function invokeGatewayToolWithSignal(
         : args;
     assertInvocationCurrent();
     if (readToolExecutionRefusal(tool.execute)?.pureGate === true) {
-      const result = await tool.execute?.(toolCallId, toolArgs, params.signal);
+      const result = await executeAgentToolGate(tool, toolCallId, toolArgs, params.signal);
       return failure(
         403,
         "tool_call_blocked",
@@ -587,6 +590,20 @@ async function invokeGatewayToolWithSignal(
         config: params.cfg,
         sessionKey,
         approvalReviewerDeviceId: params.approvalReviewerDeviceId,
+        requestOperatorHookApproval:
+          params.toolCallIdPrefix === "rpc" &&
+          !internalRpc &&
+          sourceClient?.connect.role === "operator"
+            ? async (request, timeoutMs) => {
+                const { dispatchTrustedPluginGatewayMethod } = await import("./server-plugins.js");
+                assertInvocationCurrent();
+                return dispatchTrustedPluginGatewayMethod("plugin.approval.request", request, {
+                  scopes: [APPROVALS_SCOPE],
+                  timeoutMs,
+                  signal: params.signal,
+                });
+              }
+            : undefined,
         workspaceDir,
       },
       signal: params.signal,

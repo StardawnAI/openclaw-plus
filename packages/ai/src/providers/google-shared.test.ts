@@ -235,6 +235,7 @@ it.each([
       input: 66,
       output: 15,
       cacheRead: 40,
+      cacheTelemetry: { state: "available" },
       totalTokens: 121,
       contextUsage: { state: "available", promptTokens: 106, totalTokens: 121 },
     },
@@ -251,6 +252,27 @@ it.each([
   ],
 ] satisfies UsageCase[])("%s", async (_name, responses, usage) => {
   expect((await runFixture(responses)).output.usage).toMatchObject(usage);
+});
+
+it.each([
+  [undefined, "unavailable"],
+  [0, "available"],
+  [-1, "unavailable"],
+  [0.5, "unavailable"],
+  [Number.NaN, "unavailable"],
+] as const)("distinguishes cache measurement %s from an omitted count", async (count, state) => {
+  const result = await runFixture([
+    usageChunk(
+      { promptTokenCount: 100, candidatesTokenCount: 4, cachedContentTokenCount: count },
+      true,
+    ),
+  ]);
+  expect(result.output.usage).toMatchObject({
+    input: 100,
+    cacheRead: 0,
+    cacheTelemetry: { state },
+    totalTokens: 104,
+  });
 });
 
 it.each([FinishReason.MAX_TOKENS, FinishReason.CONTINUATION])(
@@ -376,20 +398,24 @@ it.each([
   "MISSING_THOUGHT_SIGNATURE",
   "MODEL_ARMOR",
   "PUP_LIMITED_DISABLED",
-])("reports %s as a typed generation failure", async (reason) => {
-  const chunk = partialFinish(FinishReason.OTHER, "Model output could not be parsed");
+])("reports %s as a typed Google generation failure", async (finishReason) => {
+  // SDK 2.32 does not declare these wire values yet.
+  const chunk = partialFinish(FinishReason.OTHER, "Provider rejected output");
   const finishCandidate = chunk.candidates[0];
   if (!finishCandidate) {
-    throw new Error("Expected a candidate in the partial finish fixture");
+    throw new Error("Expected a Google finish candidate");
   }
-  Object.assign(finishCandidate, { finishReason: reason });
-  const { result } = await runFixture([chunk]);
+  Object.assign(finishCandidate, { finishReason });
+  const { result, events } = await runFixture([chunk]);
   expect(result).toMatchObject({
     stopReason: "error",
-    errorCode: reason,
+    errorCode: finishReason,
     errorType: "google_generation_failed",
-    errorMessage: `Google generation stopped (${reason}): Model output could not be parsed`,
+    errorMessage: `Google generation stopped (${finishReason}): Provider rejected output`,
   });
+  expect(events.map((event) => event.type)).toEqual(
+    "start text_start text_delta text_end error".split(" "),
+  );
 });
 
 it("preserves cancellation precedence over an observed candidate failure", async () => {

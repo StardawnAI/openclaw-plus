@@ -23,7 +23,7 @@ function hasGoogleCompatThoughtSignatureTruncationFootprint(value: string): bool
 
 export function replayCompletionsToolCall(
   tool: ToolCall,
-  model: Pick<OpenAIModeModel, "id" | "thinkingLevelMap">,
+  model: Parameters<typeof isGoogleThinkingLevelModel>[0],
   google: boolean,
   sameRoute: boolean,
 ) {

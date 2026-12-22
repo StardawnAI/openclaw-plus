@@ -68,26 +68,38 @@ const GENERATE_CAPABILITIES = {
 const ALEPH_CAPABILITIES = {
   videoToVideo: {
     enabled: true,
+    supportsDuration: false,
     maxVideos: 1,
     maxInputVideos: 1,
     aspectRatios: [...RUNWAY_EDIT_ASPECT_RATIOS, "3:2", "2:3"],
     supportsAspectRatio: true,
   },
 } as const;
-const VEO_CAPABILITIES = {
-  generate: GENERATE_CAPABILITIES,
-  imageToVideo: { ...GENERATE_CAPABILITIES, enabled: true, maxInputImages: 1 },
-};
 function resolveVeoCapabilities(model: string) {
-  const supportsAudio = VEO_31_MODELS.has(model);
+  const generate = {
+    ...GENERATE_CAPABILITIES,
+    maxDurationSeconds: Math.max(...VEO_31_DURATION_SECONDS),
+    supportsAudio: VEO_31_MODELS.has(model),
+  };
   return {
-    generate: { ...VEO_CAPABILITIES.generate, supportsAudio },
-    imageToVideo: { ...VEO_CAPABILITIES.imageToVideo, supportsAudio },
+    generate,
+    imageToVideo: {
+      ...generate,
+      enabled: true,
+      maxInputImages: 1,
+      supportedImageRoles: ["first_frame"],
+    },
   };
 }
 const GEN4_CAPABILITIES = {
   generate: GENERATE_CAPABILITIES,
-  imageToVideo: { ...VEO_CAPABILITIES.imageToVideo, aspectRatios: RUNWAY_EDIT_ASPECT_RATIOS },
+  imageToVideo: {
+    ...GENERATE_CAPABILITIES,
+    enabled: true,
+    maxInputImages: 1,
+    supportedImageRoles: ["first_frame"],
+    aspectRatios: RUNWAY_EDIT_ASPECT_RATIOS,
+  },
 };
 
 function isRunwayTaskComplete(payload: RunwayTaskDetailResponse): boolean {
@@ -446,6 +458,14 @@ export default definePluginEntry({
             status: normalizeOptionalString(completed.status),
             endpoint,
             outputUrls,
+            ...(req.durationSeconds !== undefined &&
+            typeof requestBody.duration === "number" &&
+            requestBody.duration !== req.durationSeconds
+              ? {
+                  requestedDurationSeconds: req.durationSeconds,
+                  normalizedDurationSeconds: requestBody.duration,
+                }
+              : {}),
           },
         };
       },

@@ -76,10 +76,30 @@ export const CHECKPOINT_SECTIONS = [
 
 export const CHECKPOINT_INSTRUCTION_MARKER = "Write the context checkpoint for this session now.";
 
+const CHECKPOINT_HEADINGS = CHECKPOINT_SECTIONS.map((section) => `## ${section}`).join("\n");
 const RECENT_MESSAGES_HEADING = "## Recent messages (verbatim)";
 const FILE_OPERATIONS_HEADING = "## Recorded file operations";
 const RECOVERY_FOOTER =
   'Older messages and tool output are archived in this session. To recover an exact detail, use the `sessions_search` tool (`sessionKey: "current"`), then the `sessions_history` tool with `includeTools: true` around the hit; if they are not listed directly, find them in the tool catalog. Do not guess.';
+
+function hasCheckpointRecoveryTools(tools: ReadonlySet<string>): boolean {
+  return tools.has("sessions_search") && tools.has("sessions_history");
+}
+
+// A held checkpoint can be shared across turns. Add guidance only after
+// resolving the current tools, and never displace the checkpoint to fit it.
+export function withCheckpointRecovery(
+  result: CompactionResult,
+  tools: ReadonlySet<string>,
+  fits: (candidate: CompactionResult) => boolean,
+): CompactionResult {
+  if (!hasCheckpointRecoveryTools(tools)) {
+    return result;
+  }
+  const guided = { ...result, summary: `${result.summary}\n\n${RECOVERY_FOOTER}` };
+  return fits(guided) ? guided : result;
+}
+
 const INDEX_PREVIEW_CHARS = 100;
 const QUOTE_PREFIX = "  > ";
 const CONTINUATION = "  ";
@@ -232,7 +252,7 @@ function buildCheckpointInstruction(params: {
     `${CHECKPOINT_INSTRUCTION_MARKER} It replaces the conversation above except the most recent messages, which stay verbatim after it; another model continues the work from it alone. Do not continue the conversation, answer questions in it, or call tools. Reply with the checkpoint only.`,
     [
       `Budget: ${params.budgetTokens} tokens. Use exactly these headings, in this order, each on its own line. Write (none) under a heading with nothing to record; never drop a heading.`,
-      ...CHECKPOINT_SECTIONS.map((section) => `## ${section}`),
+      CHECKPOINT_HEADINGS,
     ].join("\n"),
     [
       "Rules:",
@@ -268,6 +288,10 @@ function buildCheckpointInstruction(params: {
   return parts.join("\n\n");
 }
 
+function checkpointReplyLimit(budgetTokens: number) {
+  return Math.floor(budgetTokens * CHECKPOINT_TOLERANCE);
+}
+
 function validateCheckpoint(
   text: string,
   refs: ReadonlySet<number>,
@@ -290,7 +314,7 @@ function validateCheckpoint(
     );
   }
   const tokens = estimateTokens(text);
-  const oversized = tokens > Math.floor(budgetTokens * CHECKPOINT_TOLERANCE);
+  const oversized = tokens > checkpointReplyLimit(budgetTokens);
   if (oversized) {
     problems.push(
       `the checkpoint is about ${tokens} tokens; keep it within the ${budgetTokens}-token budget`,
@@ -696,9 +720,10 @@ export function createColdCheckpointRequest(params: {
       content: [{ type: "text", text: instruction }],
       timestamp: Date.now(),
     };
-    // Pin the deferred catalog so selection and serialization see the same one.
-    const pinned: ProviderStreamOptions = params.options;
-    const deferred = pinned[PROVIDER_DEFERRED_TOOL_NAMES] ?? params.getDeferredToolNames?.();
+    const deferred =
+      // SAFETY: Provider options may carry the optional pinned catalog symbol; otherwise use the checkpoint callback.
+      (params.options as ProviderStreamOptions)[PROVIDER_DEFERRED_TOOL_NAMES] ??
+      params.getDeferredToolNames?.();
     const isNative = nativeToolNames(params.model, params.tools, deferred);
     const paired = isNative ? dropSupersededPlaceholders(history, isNative) : history;
     const { messages: fitted, dropped } = fitColdHistory(
@@ -809,6 +834,7 @@ export async function runCheckpointCompaction(params: {
   recordUsage?: (usage: UsageLike) => void;
 }): Promise<CompactionResult> {
   const { preparation, source, signal } = params;
+  signal.throwIfAborted();
   const previous =
     source.previousSummary === undefined
       ? undefined
@@ -834,8 +860,7 @@ export async function runCheckpointCompaction(params: {
     messages.set(message.ref, message);
   }
   const refs = new Set([...messages.keys(), ...previousCited]);
-  const historyTools =
-    params.toolNames.has("sessions_search") && params.toolNames.has("sessions_history");
+  const historyTools = hasCheckpointRecoveryTools(params.toolNames);
   const { readFiles, modifiedFiles } = computeFileLists(preparation.fileOps);
   const formattedFiles = formatFileOperations(readFiles, modifiedFiles);
   const fileSection = formattedFiles ? FILE_OPERATIONS_HEADING + formattedFiles : "";
@@ -851,6 +876,13 @@ export async function runCheckpointCompaction(params: {
     summaryContentBudget === undefined
       ? CHECKPOINT_BUDGET_TOKENS
       : Math.min(CHECKPOINT_BUDGET_TOKENS, Math.floor(summaryContentBudget / CHECKPOINT_TOLERANCE));
+  // Even a rewrite must include every heading. Both request paths use the same reply limit.
+  if (checkpointReplyLimit(budgetTokens) < estimateTokens(CHECKPOINT_HEADINGS)) {
+    throw new CheckpointSummaryError(
+      "The checkpoint headings cannot fit in the remaining context. Shorten the request or select a larger context window.",
+      false,
+    );
+  }
   const index = [...messages.values()].toSorted((left, right) => left.ref - right.ref);
   const instruction = buildCheckpointInstruction({
     index,
