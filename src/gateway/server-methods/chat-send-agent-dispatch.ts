@@ -490,6 +490,7 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
                     : {}),
                   runId: clientRunId,
                   operatorAuthority: admission.operatorAuthority,
+                  ...(toolsAllow?.length === 0 ? { disableTools: true } : {}),
                   deferWorkspaceBootstrap,
                   providerReviewAcknowledgment: request.providerReviewAcknowledgment,
                   dashboardReadAdmission,
@@ -725,7 +726,11 @@ export function startChatDispatch(params: StartChatDispatchParams): Promise<void
           const hasTerminalAgentError = agentFailed || completionError !== undefined;
           const terminalErrorMessage = returnedAgentErrorMessage ?? completionError;
           if (!context.chatRunState.hasAbortMarker(clientRunId)) {
-            if (hasTerminalAgentError && !dispatchResult.collaborativeSteeringRefused) {
+            if (
+              hasTerminalAgentError &&
+              !dispatchResult.collaborativeSteeringRefused &&
+              !(runtimeFailed && activeRunAbort.entry.adapter.suppressErrorNotice === true)
+            ) {
               await dispatchErrorLifecycle.recordUnstartedFailure({
                 error: terminalErrorMessage ?? "agent returned an error payload",
                 notice: terminalErrorMessage,
