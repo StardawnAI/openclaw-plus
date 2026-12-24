@@ -821,11 +821,17 @@ async function resumeRestartStore(
           );
         } else {
           let failed = false;
+          let hasUnresolvedShellCalls = false;
           let replacement: Promise<unknown> | undefined;
+          let browser = false;
           try {
+            const operatorSource = selectRestartResumeOperatorSource(entry, marker);
+            browser =
+              !childResume &&
+              operatorSource.kind === "gateway" &&
+              operatorSource.snapshot?.sourceIngress === "control-ui";
             const memoryImport = marker.memoryImport;
             const requiredQueuedStartScope = memoryImport ? "operator.write" : undefined;
-            const operatorSource = selectRestartResumeOperatorSource(entry, marker);
             authority = await prepareSessionSystemTurnAuthority({
               context,
               ...target,
@@ -893,6 +899,7 @@ async function resumeRestartStore(
                 },
               }));
             const unresolved = checked?.pendingShellCalls;
+            hasUnresolvedShellCalls = Boolean(unresolved);
             const originalRoute =
               unresolved && resolveInterruptedShellNoticeRoute(unresolved, marker);
             const showProgress =
@@ -924,6 +931,7 @@ async function resumeRestartStore(
                     expectedTarget: captured,
                     abortSignal: signal,
                     ...(unresolved &&
+                      !browser &&
                       !memoryImport &&
                       (originalRoute
                         ? {
@@ -936,7 +944,7 @@ async function resumeRestartStore(
                             },
                           }
                         : { deliver: false })),
-                    ...(memoryImport && {
+                    ...((memoryImport || browser) && {
                       deliver: false as const,
                       deliveryContext: { channel: INTERNAL_MESSAGE_CHANNEL, to: sessionKey },
                     }),
@@ -962,10 +970,15 @@ async function resumeRestartStore(
                   assertRecoveryCurrent();
                   requesterSignal?.throwIfAborted();
                 },
-                transcriptOnly: admissionStage !== "session-event",
+                transcriptOnly: browser || admissionStage !== "session-event",
               });
             }
             failed = true;
+            const shellNoticeSent =
+              pendingShell &&
+              hasUnresolvedShellCalls &&
+              admissionStage === "session-event" &&
+              resolveInterruptedShellNoticeRoute(pendingShell, marker);
             await recordRestartResumeFailure({
               target: { ...target, agentId, sessionKey },
               entry,
@@ -977,6 +990,8 @@ async function resumeRestartStore(
               error,
               signal,
               log,
+              noteContext:
+                childResume || marker.memoryImport || shellNoticeSent ? undefined : context,
             });
             summary.record(agentId, sessionKey, "admission-failed");
           }

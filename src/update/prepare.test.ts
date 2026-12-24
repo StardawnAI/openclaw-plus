@@ -1285,7 +1285,15 @@ describe("package release conversion", () => {
 
   it.each([
     { releaseAware: true, runtime: "node", adopt: false, readOnly: false },
-    { releaseAware: false, runtime: "node", adopt: false, readOnly: false },
+    { releaseAware: true, runtime: "node", separateNpm: true },
+    {
+      releaseAware: false,
+      runtime: "node",
+      schemaVersions: {
+        state: OPENCLAW_STATE_SCHEMA_VERSION,
+        agent: OPENCLAW_AGENT_SCHEMA_VERSION,
+      },
+    },
     { releaseAware: true, runtime: "bun", adopt: false, readOnly: false },
     { releaseAware: true, runtime: "node", adopt: true, readOnly: false, nodeOnly: true },
     { releaseAware: true, runtime: "node", adopt: true, readOnly: true },
@@ -1296,7 +1304,7 @@ describe("package release conversion", () => {
     { releaseAware: true, runtime: "node", gitChannel: "beta" as const, restart: false },
     { releaseAware: false, runtime: "node", gitChannel: "stable" as const },
   ])(
-    "prepares a $runtime package with release support $releaseAware (npm adoption=$adopt, readOnly=$readOnly, build=$build, deferred node-only=$nodeOnly, Git channel=$gitChannel)",
+    "prepares a $runtime package with release support $releaseAware (npm adoption=$adopt, readOnly=$readOnly, build=$build, deferred node-only=$nodeOnly, Git channel=$gitChannel, separate npm=$separateNpm)",
     async ({
       releaseAware,
       runtime,
@@ -1306,6 +1314,8 @@ describe("package release conversion", () => {
       nodeOnly,
       gitChannel,
       restart,
+      separateNpm,
+      schemaVersions,
     }) => {
       vi.stubEnv("OPENCLAW_STATE_DIR", path.join(root, "state"));
       const runningVersion = adopt ? "2026.11.20" : "2026.11.21";
@@ -1412,7 +1422,12 @@ console.log(JSON.stringify(command === 'check-release'
       }
       const archive = path.join(root, "candidate.tgz");
       await exec("tar", ["-czf", archive, "-C", path.dirname(packedRoot), "package"]);
-      await fs.symlink(requireNodeTool("npm"), path.join(bin, "npm"));
+      const npmBin = separateNpm ? path.join(root, "npm-bin") : bin;
+      if (separateNpm) {
+        await fs.mkdir(npmBin);
+        vi.stubEnv("PATH", `${npmBin}${path.delimiter}${process.env.PATH}`);
+      }
+      await fs.symlink(requireNodeTool("npm"), path.join(npmBin, "npm"));
       const runner =
         runtime === "bun"
           ? await executable(
@@ -1440,6 +1455,7 @@ if (process.argv[2] !== 'install') {
         version: "2026.11.21",
         spec: archive,
         engines: {},
+        schemaVersions,
       });
       const prefix = resolvePrefix();
       vi.spyOn(serviceConversion, "stageReleaseService").mockImplementation(async () => {
@@ -1492,11 +1508,20 @@ if (process.argv[2] !== 'install') {
         }
         if (!releaseAware) {
           expect(preparedRun?.origin.releaseAdmission).toBeUndefined();
+          const advice = preparedRun?.origin.nextAction;
           expect(outcome).toMatchObject({
             status: "failed",
             reason: "release-updates-unsupported",
-            message: expect.stringContaining("npm i -g"),
+            message: advice,
           });
+          if (schemaVersions) {
+            expect(advice).toContain('npm i -g "openclaw@2026.11.21"');
+          } else {
+            expect(advice).toContain("may not start with your current data");
+            expect(advice).toContain("back up your data");
+            expect(advice).toContain("repair-and-recovery#downgrade");
+            expect(advice).not.toContain("npm i -g");
+          }
           expect(await readTrial(prefix)).toBeNull();
           expect(await listUpdateRunsAsync()).toMatchObject([
             { runId: run.runId, status: "failed" },
