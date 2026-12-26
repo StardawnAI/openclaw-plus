@@ -57,10 +57,12 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   private sessionIndexRetryRequested = false;
   protected abstract syncPublishedIndexInBackground(params: { reason: string }): Promise<void>;
   protected async inspectDiagnosticSourceState(): Promise<void> {
+    this.cliSignal?.throwIfAborted();
     if (this.sources.has("memory")) {
       try {
         const database = this.database;
         const inspection = await inspectMemorySourceState({
+          signal: this.cliSignal,
           files: this.memoryFiles,
           readIndexedRows: () => database.readSourceState({ source: "memory" }),
           workspaceDir: this.workspaceDir,
@@ -70,6 +72,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
         this.sourceInspections.set("memory", inspection);
         this.dirty ||= inspection.dirty;
       } catch (error) {
+        this.cliSignal?.throwIfAborted();
         this.sourceInspections.set("memory", { eligible: null, issues: [String(error)] });
         this.dirty = true;
       }
@@ -78,6 +81,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
       try {
         await this.markSessionStartupCatchupDirtyFiles(true);
       } catch (error) {
+        this.cliSignal?.throwIfAborted();
         this.sourceInspections.set("sessions", { eligible: null, issues: [String(error)] });
         this.sessionsDirty = true;
       }
@@ -87,6 +91,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
   protected async listSessionCorpusEntries(
     targets?: Pick<MemorySyncParams, "sessions" | "archiveFiles">,
   ): Promise<SessionTranscriptCorpusEntry[]> {
+    this.cliSignal?.throwIfAborted();
     const corpusEntries = await listSessionTranscriptCorpusEntriesForAgent(this.agentId, {
       config: this.cfg,
       includeContentRevision: false,
@@ -94,6 +99,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
       readOnly: this.database.readOnly,
     });
     let entries = selectRetainedChatWindows(corpusEntries);
+    this.cliSignal?.throwIfAborted();
     entries = entries.filter((entry) => {
       const archivedSessionKey =
         entry.artifactKind === "active-session" ? undefined : entry.sessionKey;
@@ -211,7 +217,10 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
 
   protected async markSessionStartupCatchupDirtyFiles(
     inspectSources = false,
-    stopped = () => this.closed,
+    stopped = () => {
+      this.cliSignal?.throwIfAborted();
+      return this.closed;
+    },
   ): Promise<string[]> {
     if (!this.sources.has("sessions") || stopped()) {
       return [];
@@ -248,6 +257,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
     );
     const excludedEntries = new Set<SessionTranscriptCorpusEntry>();
     if (inspectSources) {
+      const signal = this.cliSignal;
       const unindexed = corpusEntries.filter(
         (entry) => !indexedPaths.has(this.sessionPathForCorpusEntry(entry)),
       );
@@ -261,6 +271,7 @@ export abstract class MemoryManagerSessionSyncOps extends MemoryManagerWatchOps 
             absPath: entry.sessionFile,
             options: this.buildSessionEntryOptions(entry),
           })),
+          signal,
         );
         entries.forEach((entry, index) => {
           if (entry && !isMemorySessionIndexable(entry)) {

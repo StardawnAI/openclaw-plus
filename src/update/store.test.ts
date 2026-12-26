@@ -9,6 +9,7 @@ import * as processIdentity from "../shared/pid-alive.js";
 import {
   acquireUpdateLock,
   allocateStaging,
+  collectReleases,
   createTrialPending,
   publishStaging,
   readUpdateLock,
@@ -226,9 +227,56 @@ it("does not select an installation Windows cannot open through the new link", a
   }
 });
 
+it("shortens grace only for preparation with a v2 trial and protects both trial roots", async () => {
+  const dir = await fs.realpath(await prefix());
+  const env = { OPENCLAW_STATE_DIR: path.join(dir, "state") };
+  const root = (id: string) => path.join(dir, "releases", id, "openclaw");
+  for (const id of ["selected", "target", "previous", "running", "surplus"]) {
+    await fs.mkdir(root(id), { recursive: true });
+    await fs.writeFile(
+      path.join(root(id), "package.json"),
+      '{"name":"openclaw","openclaw":{"releaseLeaseProtocol":1}}',
+    );
+  }
+  await switchLink(root("selected"), dir);
+  const prepare = () =>
+    collectReleases(dir, { env, keep: [root("running")], reclaimSurplus: true });
+  expect(await prepare()).toEqual({ removed: [], warnings: [] });
+  await createTrialPending(
+    {
+      runId: "trial",
+      target: path.relative(dir, root("target")),
+      previous: path.relative(dir, root("previous")),
+      version: "2.0.0",
+    },
+    dir,
+  );
+  expect(await collectReleases(dir)).toEqual({ removed: [], warnings: [] });
+  expect(await prepare()).toEqual({ removed: [path.dirname(root("surplus"))], warnings: [] });
+  expect((await fs.readdir(path.join(dir, "releases"))).toSorted()).toEqual([
+    ".trial",
+    "previous",
+    "running",
+    "selected",
+    "target",
+  ]);
+  const external = path.join(dir, "external-checkout");
+  await fs.mkdir(external);
+  await fs.writeFile(path.join(external, "package.json"), '{"name":"openclaw"}');
+  await switchLink(external, dir);
+  expect(await collectReleases(dir, { env })).toEqual({ removed: [], warnings: [] });
+  expect(await prepare()).toEqual({ removed: [path.dirname(root("selected"))], warnings: [] });
+  expect(await fs.realpath(path.join(dir, "openclaw"))).toBe(external);
+  expect((await fs.readdir(path.join(dir, "releases"))).toSorted()).toEqual([
+    ".trial",
+    "previous",
+    "running",
+    "target",
+  ]);
+});
+
 it("publishes the prepared tree by rename and replaces only an unstarted trial", async () => {
   const dir = await prefix();
-  await fs.mkdir(path.join(dir, "releases"), { recursive: true });
   const stage = await allocateStaging({ id: "candidate" }, dir);
   await fs.mkdir(stage.releaseRoot, { recursive: true });
   expect(path.basename(stage.path)).toMatch(/^\.staging-[0-9a-f-]{36}$/);
@@ -263,7 +311,6 @@ it("publishes the prepared tree by rename and replaces only an unstarted trial",
 
 it("keeps bundled plugin dependency links resolvable inside the published release", async () => {
   const dir = await prefix();
-  await fs.mkdir(path.join(dir, "releases"), { recursive: true });
   const stage = await allocateStaging({ id: "candidate" }, dir);
   const storePkg = path.join(
     stage.releaseRoot,
@@ -336,7 +383,6 @@ it("keeps bundled plugin dependency links resolvable inside the published releas
 
 it("rewrites a link chain when the outer link is visited before its inner hop", async () => {
   const dir = await prefix();
-  await fs.mkdir(path.join(dir, "releases"), { recursive: true });
   const stage = await allocateStaging({ id: "candidate" }, dir);
   const root = stage.releaseRoot;
   const pkg = path.join(root, "vendor", "package");
@@ -366,7 +412,6 @@ it.each(["relative", "external", "dangling"] as const)(
   "leaves %s dist links verbatim across the publish rename",
   async (kind) => {
     const dir = await prefix();
-    await fs.mkdir(path.join(dir, "releases"), { recursive: true });
     const stage = await allocateStaging({ id: "candidate" }, dir);
     const linkParent = path.join(stage.releaseRoot, "dist", "extensions", "plugin", "node_modules");
     await fs.mkdir(linkParent, { recursive: true });

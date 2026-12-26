@@ -36,6 +36,7 @@ import {
   createCoreGatewayMethodDescriptors,
   createGatewayMethodRegistry,
 } from "../methods/registry.js";
+import { gatewayWithRole } from "../operator-role.test-support.js";
 import { createGatewayPortalService } from "../portals/portal-service.js";
 import { requestText } from "../portals/portal.test-support.js";
 import { createDirectChatContext } from "../server-chat.agent-events.test-helpers.js";
@@ -248,7 +249,7 @@ it("keeps attached workspace files between commands until the environment is des
   });
   const creating = create();
   try {
-    await awaitBlocked(provisioning.entered, creating, "attachment provisioning did not begin");
+    await provisioning.waitForEntry(creating, "attachment provisioning did not begin");
     const currentEnvironment = () => {
       const record = state.store.getSessionAttachmentRecord(identity.sessionId);
       const environment = record && state.store.get(record.environmentId);
@@ -360,14 +361,11 @@ it.each([
   };
   const creator = ensureProfileForEmail("preview-owner@example.test");
   const outsider = ensureProfileForEmail("preview-outsider@example.test");
-  state.config.gateway = {
-    roles: {
-      default: "preview",
-      definitions: {
-        preview: { sessions: { others: "none" }, agents: "*", scopes: ["operator.write"] },
-      },
-    },
-  };
+  state.config.gateway = gatewayWithRole("preview", {
+    sessions: { others: "none" },
+    agents: "*",
+    scopes: ["operator.write"],
+  });
   replaceSessionEntrySync(
     { ...scope(), sessionKey: previewIdentity.sessionKey },
     {

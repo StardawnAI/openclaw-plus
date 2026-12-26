@@ -102,6 +102,7 @@ export async function preflight(params: {
   prefix: string;
   node?: string;
   env?: NodeJS.ProcessEnv;
+  onStep?: (status: "in_progress" | "completed" | "failed", detail?: string) => Promise<void>;
   statfs?: (file: string) => Promise<{ bavail: number | bigint; bsize: number | bigint }>;
 }): Promise<PreflightResult> {
   const env = params.env ?? process.env;
@@ -124,18 +125,15 @@ export async function preflight(params: {
     await fs.access(ancestor, constants.W_OK);
     const node = params.node ?? process.execPath;
     const bun = runsOnBun(node);
-    if (params.target.kind === "git" || bun) {
+    if (bun && params.target.kind === "package") {
       reason = "missing-tool";
-      const tool = params.target.kind === "git" ? "git" : "npm";
-      const result = await runCommandWithTimeout(
-        tool === "npm" ? resolveNpmCommand(["--version"]) : [tool, "--version"],
-        { env, timeoutMs: 10_000, killProcessTree: true },
-      );
-      if (result.code !== 0) {
-        return refuse(
-          reason,
-          `Required tool ${tool} is unavailable. Install it and retry the update.`,
-        );
+      const npm = await runCommandWithTimeout(resolveNpmCommand(["--version"]), {
+        env,
+        timeoutMs: 10_000,
+        killProcessTree: true,
+      });
+      if (npm.code !== 0) {
+        return refuse(reason, "Required tool npm is unavailable. Install it and retry the update.");
       }
     }
     if (params.target.kind === "git") {
@@ -181,19 +179,28 @@ export async function preflight(params: {
         return refuse(reason, mismatch);
       }
     }
-    if (params.target.schemaVersions) {
+    const versions = params.target.schemaVersions;
+    if (versions) {
       reason = "database-schema-preflight";
-      const schemas = await checkTargetDatabaseSchemasForContexts(params.target.schemaVersions, [
-        await withArtifactPreservingStateReads(() =>
-          captureTargetDatabaseSchemaContext(env, {
-            validateConfigForAdmission: (config) =>
-              projectLegacyConfigForUpdateAdmission(config, env, false),
-          }),
-        ),
-      ]);
+      await params.onStep?.("in_progress");
+      let checked = 0;
+      const progress = async (total: number) => {
+        if (++checked % Math.ceil(total / 10) === 0) {
+          await params.onStep?.("in_progress", `${checked} checked`);
+        }
+      };
+      const context = await withArtifactPreservingStateReads(() =>
+        captureTargetDatabaseSchemaContext(env, {
+          validateConfigForAdmission: (config) =>
+            projectLegacyConfigForUpdateAdmission(config, env, false),
+        }),
+      );
+      const schemas = await checkTargetDatabaseSchemasForContexts(versions, [context], progress);
       if (hasSchemaRefusal(schemas)) {
+        await params.onStep?.("failed");
         return refuse(reason, formatSchemaRefusalLines(schemas).join("\n"));
       }
+      await params.onStep?.("completed", checked ? `${checked} checked` : undefined);
     }
     reason = "disk-space-unavailable";
     const stat = await (params.statfs ?? fs.statfs)(ancestor);

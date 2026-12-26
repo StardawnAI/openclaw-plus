@@ -43,7 +43,7 @@ import {
   resolveProviderEnvAuthLookupMaps,
 } from "../../agents/model-auth-env-vars.js";
 import { resolveEnvApiKey } from "../../agents/model-auth.js";
-import { resolveFallbackCandidatesUncached } from "../../agents/model-fallback-candidates.js";
+import { resolveIndependentFallbackRoutes } from "../../agents/model-fallback-routes.js";
 import { resolveNativeCommandAuthRoute } from "../../agents/model-native-command-auth.js";
 import { resolveCliRuntimeExecutionProvider } from "../../agents/model-runtime-aliases.js";
 import { resolveConfiguredModelPolicyAllow } from "../../agents/model-selection-shared.js";
@@ -321,11 +321,11 @@ async function runModelsStatusCommand(
       const textModelRefs = implicitDefault
         ? [
             implicitDefault,
-            ...resolveFallbackCandidatesUncached({
+            ...resolveIndependentFallbackRoutes({
               cfg,
               agentId: workspaceAgentId,
               ...DISPLAY_MODEL_PARSE_OPTIONS,
-            }).filter((candidate) => candidate.routeOrigin === "configured-fallback"),
+            }),
           ]
         : [...(defaultLabel ? [defaultLabel] : []), ...fallbacks];
       const imageModel = resolveAgentModelPrimaryValue(cfg.agents?.defaults?.imageModel) ?? "";

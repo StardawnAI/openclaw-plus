@@ -4,7 +4,7 @@ import { resolveGlobalSingleton } from "../shared/global-singleton.js";
 import { registerListener } from "../shared/listeners.js";
 import { hasErrnoCode } from "./errno.js";
 import { formatErrorMessage } from "./errors.js";
-import { readProcessClockNs } from "./process-clock.js";
+import { readProcessClockNs, readProcessTimeMs } from "./process-clock.js";
 import { normalizeSqliteNumber, readFiniteSqliteNumber } from "./sqlite-number.js";
 import {
   readSqliteReaderDiagnosticsForPath,
@@ -129,8 +129,39 @@ function readCheckpointResult(row: Record<string, SQLOutputValue> | undefined) {
   return { busy, logFrames, checkpointedFrames };
 }
 
+const MAX_RECENT_CHECKPOINTS = 32;
+const recentCheckpoints = resolveGlobalSingleton(
+  Symbol.for("openclaw.sqliteRecentCheckpoints"),
+  () => [] as { start: number; end: number }[],
+);
+
+export function sqliteWalCheckpointOverlapMs(posted: number, received: number): number | undefined {
+  if (recentCheckpoints.length === MAX_RECENT_CHECKPOINTS && posted < recentCheckpoints[0]!.start) {
+    return undefined;
+  }
+  let overlap = 0;
+  let until = received;
+  for (let i = recentCheckpoints.length - 1; i >= 0; i--) {
+    const { start, end } = recentCheckpoints[i]!;
+    if (end <= posted) {
+      break;
+    }
+    overlap += Math.max(0, Math.min(end, until) - Math.max(start, posted));
+    until = Math.min(start, until);
+  }
+  return Math.round(overlap) || undefined;
+}
+
 function checkpoint(database: DatabaseSync, mode: SqliteWalCheckpointMode) {
-  return database.prepare(`PRAGMA wal_checkpoint(${mode});`).get(); // sqlite-allow-raw -- WAL checkpoint primitive under caller-owned admission.
+  const start = readProcessTimeMs();
+  try {
+    return database.prepare(`PRAGMA wal_checkpoint(${mode});`).get(); // sqlite-allow-raw -- WAL checkpoint primitive under caller-owned admission.
+  } finally {
+    recentCheckpoints.push({ start, end: readProcessTimeMs() });
+    if (recentCheckpoints.length > MAX_RECENT_CHECKPOINTS) {
+      recentCheckpoints.shift();
+    }
+  }
 }
 
 export class SqliteWalCheckpointBusyError extends Error {}

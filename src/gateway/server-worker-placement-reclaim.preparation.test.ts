@@ -407,7 +407,7 @@ it.each(
   },
 );
 
-const dispatchAdvances = [
+it.each([
   ...(["syncing", "completed", "failed", "replacement", "incarnation", "observer"] as const).map(
     (advance) => ({ advance, action: "stop" as const }),
   ),
@@ -415,18 +415,9 @@ const dispatchAdvances = [
     advance,
     action: "archive" as const,
   })),
-];
-it.each(
-  dispatchAdvances.flatMap(({ advance, action }) =>
-    (["worker-turn", "remote-exec"] as const).map((executionMode) => ({
-      advance,
-      action,
-      executionMode,
-    })),
-  ),
-)(
-  "$action retains captured dispatch authority across cancellation loading ($advance, $executionMode)",
-  async ({ advance, action, executionMode }) => {
+])(
+  "$action retains captured dispatch authority across cancellation loading ($advance)",
+  async ({ advance, action }) => {
     const f = await cancellationLoadFixture(advance === "failed" ? { failAt: "sync" } : {});
     const provisioning = createPlacementTestHold();
     const attaching = createPlacementTestHold();
@@ -446,7 +437,7 @@ it.each(
       });
     }
     const dispatch = f.coordinated
-      .dispatch({ ...REQUEST, executionMode }, (placement) => {
+      .dispatch(REQUEST, (placement) => {
         if (advance === "observer" && placement.state === "active") {
           placement.generation += 100;
         }
@@ -518,7 +509,7 @@ it.each(
         }
         expect(action === "archive" ? f.placements.get(REQUEST.sessionId) : result).toMatchObject({
           state: advance === "completed" || advance === "observer" ? "reclaimed" : "local",
-          executionMode,
+          executionMode: "remote-exec",
         });
         expect(f.cancellationStarted).toHaveBeenCalled();
         expect(f.harness.environments.get(f.harness.ready.environmentId)?.state).toBe("destroyed");

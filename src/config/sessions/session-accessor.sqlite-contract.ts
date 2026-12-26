@@ -69,6 +69,7 @@ export type SessionTranscriptBoundedActiveContext = {
   totalEvents: number;
   transcriptMutationAt: number | null;
   truncated: boolean;
+  omittedAfterBoundary?: true;
   completeActivePath?: true;
 };
 
@@ -158,6 +159,7 @@ export type SqliteSessionArchivePruningDiagnostics = {
 export type SqliteSessionWriteDiagnostics = SqliteSessionReclamationDiagnostics & {
   artifactPreparation?: SqliteSessionArtifactPreparationDiagnostics;
   reclamationAdmission?: SqliteSessionReclamationAdmissionDiagnostics;
+  caller?: Error;
 };
 
 export type SessionTranscriptInstance = SessionEntrySummary & {

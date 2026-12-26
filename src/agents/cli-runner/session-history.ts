@@ -37,6 +37,7 @@ import {
   annotateInterSessionPromptText,
   normalizeInputProvenance,
 } from "../../sessions/input-provenance.js";
+import { projectRecordedModelPrompt } from "../../sessions/user-turn-transcript.message.js";
 import type { UserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.types.js";
 import {
   classifyTranscriptForModel,
@@ -646,13 +647,15 @@ function renderCliPreservedTurns(
     }
     const row = modelRow(entry);
     if (
-      (entry.message.role !== "user" && entry.message.role !== "assistant") ||
       row === "omit" ||
       (cursor && matchCliTranscriptRun(entry.message, cursor.runId) !== undefined)
     ) {
       return undefined;
     }
-    const message = typeof row === "object" ? row : entry.message;
+    const message = typeof row === "object" ? row : projectRecordedModelPrompt(entry.message);
+    if (message.role !== "user" && message.role !== "assistant") {
+      return undefined;
+    }
     const provenance = normalizeInputProvenance(
       "provenance" in message ? message.provenance : undefined,
     );
@@ -699,11 +702,13 @@ function renderCliPreservedTurns(
       ) === true);
   const replayFork = freshOpening
     ? !params.forkRequesterUserEntryId ||
-      (!params.sessionManager && !params.cliSessionBinding && !sentImages)
+      (!params.sessionManager &&
+        !sentImages &&
+        (!params.cliSessionBinding || params.sessionEntry?.spawnDepth === 1))
     : binding?.forkNextResume === true;
-  const candidates =
+  const selected =
     freshOpening && !replayFork
-      ? entries.filter((entry) => entry.type === "message" && isRequesterInput(entry))
+      ? []
       : selectCliResumeEntries(
           entries,
           inherited && binding
@@ -716,6 +721,10 @@ function renderCliPreservedTurns(
           isRequesterInput,
           modelRow,
         );
+  const candidates =
+    freshOpening && !selected.length && params.forkRequesterUserEntryId
+      ? entries.filter((entry) => entry.type === "message" && isRequesterInput(entry))
+      : selected;
   const isImageInput =
     replayFork && !inherited
       ? (entry: SessionMessageEntry) => entry.message.role === "user"
@@ -801,6 +810,7 @@ export async function loadCliSessionPromptContext(
     admittedRunContext?: AdmittedRunContext;
     sessionId?: string;
     nativeSessionId?: string;
+    sessionEntry?: RunCliAgentParams["sessionEntry"];
     forkRequesterUserEntryId?: string;
     liveForkRequester?: LiveCliForkRequester;
     forkImageInput?: CliForkImageInput;
@@ -1017,8 +1027,9 @@ export async function loadCliSessionPromptContext(
       }
       entry.message.timestamp = timestamp;
     }
-    const message = projectSessionContextMessage(selected);
-    if (message) {
+    const stored = projectSessionContextMessage(selected);
+    if (stored) {
+      const message = projectRecordedModelPrompt(stored);
       historyMessages.push(
         anchoredOpening &&
           entry.type === "message" &&

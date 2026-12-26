@@ -100,7 +100,7 @@ function showMemoryWriteError(
     description: t(
       operation === "import"
         ? "memoryImport.actionToast.checkImportDestination"
-        : "memoryImport.actionToast.checkShortTermMemory",
+        : "memoryImport.actionToast.checkImportedMemory",
     ),
   });
 }
@@ -519,7 +519,7 @@ export function MemoryImportPage() {
     }
     publish();
     const requestBackfill = (method: "preview" | "apply") =>
-      client.request<SessionBackfillGatewayResult>(`memory.sessionBackfill.${method}`, {
+      client.request<SessionBackfillGatewayResult>(`memory.sessionBackfill.${method}.markdown`, {
         agentId,
         ...(state.backfillFrom ? { from: state.backfillFrom } : {}),
         ...(state.backfillTo ? { to: state.backfillTo } : {}),
@@ -528,7 +528,7 @@ export function MemoryImportPage() {
     try {
       if (operation === "rollback") {
         const result = await client.request<SessionBackfillRollbackResult>(
-          "memory.sessionBackfill.rollback",
+          "memory.sessionBackfill.rollback.markdown",
           { agentId },
         );
         if (isCurrent()) {
@@ -581,7 +581,7 @@ export function MemoryImportPage() {
                     ? "memoryImport.actionToast.backfillStalled"
                     : "memoryImport.actionToast.backfillCompletionUnverified",
                 ),
-                description: t("memoryImport.actionToast.checkShortTermMemory"),
+                description: t("memoryImport.actionToast.checkImportedMemory"),
               });
             }
             return;
@@ -753,8 +753,10 @@ export function MemoryImportPage() {
           }
           lastResults={read("lastResults")}
           backfillAvailable={
-            isGatewayMethodAdvertised(gateway.read().snapshot, "memory.sessionBackfill.preview") !==
-            false
+            isGatewayMethodAdvertised(
+              gateway.read().snapshot,
+              "memory.sessionBackfill.preview.markdown",
+            ) !== false
           }
           backfillFrom={read("backfillFrom")}
           backfillTo={read("backfillTo")}

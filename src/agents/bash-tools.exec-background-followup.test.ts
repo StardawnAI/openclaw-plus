@@ -55,13 +55,14 @@ import {
 import { readAdmittedRunOperatorAuthority } from "./admitted-run-context.js";
 import { createTestOperatorAuthority } from "./admitted-run-context.test-support.js";
 import { captureExecRequestCancellation } from "./bash-process-control.js";
-import { getFinishedSession, getSession, waitForExecScope } from "./bash-process-registry.js";
-import { resetProcessRegistryForTests } from "./bash-process-registry.test-support.js";
 import {
-  awaitExecsForYield,
-  listYieldAwaitableExecs,
+  getFinishedSession,
+  getSession,
   openExecYieldResume,
-} from "./bash-tools.exec-notify.js";
+  waitForExecScope,
+} from "./bash-process-registry.js";
+import { resetProcessRegistryForTests } from "./bash-process-registry.test-support.js";
+import { awaitExecsForYield, listYieldAwaitableExecs } from "./bash-tools.exec-notify.js";
 import { createExecTool } from "./bash-tools.exec-run.js";
 import type { ExecToolDefaults } from "./bash-tools.exec-types.js";
 import {

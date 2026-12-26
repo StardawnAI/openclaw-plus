@@ -63,10 +63,7 @@ import { boundMcpToolResultPayload } from "./invoke-mcp-result.js";
 import { decodeNodeInvokeParams as decodeParams } from "./invoke-payload.js";
 import { withNodeHostPluginInvocation } from "./invoke-plugin-context.js";
 import { runCommand } from "./invoke-run-command.js";
-import {
-  buildSystemRunApprovalPlan,
-  buildSystemRunPrepareCoverageEnv,
-} from "./invoke-system-run-plan.js";
+import { buildSystemRunApprovalPlan } from "./invoke-system-run-plan.js";
 import { handleSystemRunInvoke, resolveEffectiveSystemRunExecPolicy } from "./invoke-system-run.js";
 import type { NodeInvokeRequestPayload, SystemRunParams } from "./invoke-types.js";
 import { NodeHostMcpError, type NodeHostMcpManager } from "./mcp.js";
@@ -295,6 +292,7 @@ export async function handleInvoke(
       gatewayUrl: runtime.gatewayUrl,
       gatewayTlsFingerprint: runtime.gatewayTlsFingerprint,
       gatewayCloudflareAccess: runtime.gatewayCloudflareAccess,
+      io: runtime.pluginCommandIo,
       signal: runtime.signal,
     });
     const result = workerSupervisorResult.handled
@@ -521,6 +519,7 @@ export async function handleInvoke(
             ? await invokeNodeWorkerComputerCommand({
                 paramsJSON: frame.paramsJSON,
                 computer: runtime.workerComputer!,
+                serverCapabilities: invocationClient.serverCapabilities,
                 invoke: (innerCommand, paramsJSON) =>
                   invokePlugin(innerCommand, paramsJSON, undefined, invokeContext),
               })
@@ -582,14 +581,6 @@ export async function handleInvoke(
           );
           return;
         }
-        const prepareEnv = buildSystemRunPrepareCoverageEnv({
-          argv: prepared.plan.argv,
-          env: params.env ?? undefined,
-        });
-        if (!prepareEnv.ok) {
-          await response.error("INVALID_REQUEST", prepareEnv.message);
-          return;
-        }
         const plan = {
           ...prepared.plan,
           policySnapshot: createExecApprovalPolicySnapshot({
@@ -609,7 +600,7 @@ export async function handleInvoke(
                 argv: prepared.plan.argv,
                 rawCommand: typeof params.rawCommand === "string" ? params.rawCommand : null,
                 cwd: prepared.plan.cwd,
-                env: prepareEnv.env,
+                env: prepared.env,
                 strictInlineEval: params.strictInlineEval === true,
               })
             : { complete: false, patterns: [] },

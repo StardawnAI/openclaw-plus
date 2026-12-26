@@ -139,7 +139,8 @@ it("preserves unseen Claude exchanges and bounds", async ({ onTestFinished }) =>
 
     const request = "Review the notes. ".padEnd(3_000, "x") + "Delegate the ORCHID-123 lookup";
     const requester = await append(31, {
-      ...makeUserMessage(request, 31_000),
+      ...makeUserMessage("Delegate the lookup", 31_000),
+      __openclaw: { modelPromptProjection: { version: 1, text: request } },
       idempotencyKey: "channel-message-42",
     });
     const env = captureEnv(["OPENCLAW_STATE_DIR"]);

@@ -5,8 +5,8 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { getEnvironmentData, setEnvironmentData } from "node:worker_threads";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { awaitGateBeforeSettlement, withinTest } from "../../test/helpers/promise.js";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
+import { waitForGate } from "../agents/entered-gate.test-support.js";
 import { openNodeSqliteDatabase } from "./node-sqlite.js";
 import { readProcessClockNs } from "./process-clock.js";
 import {
@@ -143,10 +143,7 @@ async function pausedPersist(
     await operation.result.catch(() => {});
   });
   const stage = { retry: 3, commit: 2, validate: 1 }[phase];
-  await withinTest(
-    awaitGateBeforeSettlement(gate.reached(stage), operation.result, `${phase} gate not reached`),
-    signal,
-  );
+  await waitForGate(gate.reached(stage), operation.result, `${phase} gate not reached`, signal);
   return { ...operation, release: () => gate.release() };
 }
 

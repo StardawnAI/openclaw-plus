@@ -36,7 +36,11 @@ import { resolveLegacyGatewayManagedUpdateLeaseDatabasePath } from "../infra/upd
 import { readPackageForwardingLauncher } from "../infra/update-npm-frontend.js";
 import { UpdatePreMutationError } from "../infra/update-pre-mutation-error.js";
 import { inspectUpdateRepairDriverAdmission } from "../infra/update-repair-driver-admission.js";
-import { recordedUpdateRunDrivers, updateRunLastActivity } from "../infra/update-run-activity.js";
+import {
+  formatUpdateRunOwnership,
+  recordedUpdateRunDrivers,
+  updateRunLastActivity,
+} from "../infra/update-run-activity.js";
 import { getUpdateRun } from "../infra/update-run-reader.js";
 import { ABANDONED_UPDATE_RUN_MS } from "../infra/update-run-timeouts.js";
 import { finishUpdateRun } from "../infra/update-run-write.js";
@@ -112,10 +116,10 @@ export async function updateInstallationMismatch(
   const entry = installedRoot.startsWith(releases + path.sep)
     ? path.join(resolvePrefix(env), "openclaw-launcher.mjs")
     : path.join(installedRoot, "openclaw.mjs");
-  const command = [process.execPath, entry, "update"]
+  const command = [process.execPath, entry]
     .map((value) => value.replace(/[^\w@%+=:,./-]/gu, "\\$&"))
     .join(" ");
-  return `This state directory uses the OpenClaw installation at ${installedRoot}, not the invoking installation. Nothing changed. To update that installation, run: ${command}`;
+  return `This state directory uses the OpenClaw installation at ${installedRoot}, not the invoking installation. Nothing changed. To update that installation, run: ${formatCliCommand("openclaw update", env).replace("openclaw", () => command)}`;
 }
 
 export async function isNodeOnlyUpdateInstallation(
@@ -167,18 +171,17 @@ export function admitNodeOnlyTrialRetirement(
   env: NodeJS.ProcessEnv = process.env,
 ): Trial | undefined {
   const run = trial && getUpdateRun(trial.runId, { env });
-  if (run?.status !== "running") {
-    return trial;
-  }
-  const admission = inspectUpdateRepairDriverAdmission([run], undefined);
-  if (admission.kind !== "conflict") {
+  if (
+    run?.status !== "running" ||
+    inspectUpdateRepairDriverAdmission([run], undefined).kind !== "conflict"
+  ) {
     return trial;
   }
   const retryAt = new Date(updateRunLastActivity(run) + ABANDONED_UPDATE_RUN_MS).toISOString();
   throw new UpdatePreMutationError(
     "update-running",
     recordedUpdateRunDrivers(run).length
-      ? admission.message
+      ? formatUpdateRunOwnership(run)
       : `Earlier unstarted Gateway update ${run.runId} was active too recently for OpenClaw to treat it as abandoned. If no update is running, run ${formatCliCommand("openclaw update", env)} again after ${retryAt}.`,
   );
 }
@@ -353,11 +356,11 @@ export async function readGitPinInstallation(root: string, env: NodeJS.ProcessEn
     return { root: installation.root, version: VERSION };
   }
   const { confirmGatewayReachable } = await import("../cli/daemon-cli/restart-health-probe.js");
-  const hello = await confirmGatewayReachable({
-    port: owner.port,
-    env,
-    allowHttpVerification: false,
-  }).catch(ignoreNonCleanupCommandError);
+  const hello = owner.port
+    ? await confirmGatewayReachable({ port: owner.port, env, allowHttpVerification: false }).catch(
+        ignoreNonCleanupCommandError,
+      )
+    : undefined;
   return { root: installation.root, version: hello?.gatewayVersion ?? null };
 }
 

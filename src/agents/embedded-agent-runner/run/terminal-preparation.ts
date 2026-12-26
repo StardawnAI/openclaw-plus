@@ -302,7 +302,7 @@ export function prepareEmbeddedRunTerminal(input: {
       text: copy
         ? sanitizeUserFacingText(copy, { errorContext: true })
         : appendProviderErrorDetail(
-            GENERIC_EXTERNAL_RUN_FAILURE_TEXT,
+            `⚠️ ${GENERIC_EXTERNAL_RUN_FAILURE_TEXT}`,
             message,
             failure.reason,
             failure.code,

@@ -398,7 +398,7 @@ export type MockScenarioState = {
 
 export function sourceDiscoveryReadPathForProvider(providerVariant: MockProviderVariant) {
   return providerVariant === "anthropic"
-    ? "repo/docs/help/testing.md"
+    ? "repo/contributing/help/testing.md"
     : "repo/qa/scenarios/index.yaml";
 }
 

@@ -3,6 +3,7 @@ import {
   readRunOperatorAuthority,
 } from "../../agents/admitted-run-context.js";
 import { narrowToolsAllowToSenderCeiling } from "../../agents/agent-command-execution-identity.js";
+import { withAudioUploadPrompt } from "../../agents/audio-upload-fallback.js";
 import {
   cliBackendAcceptsAuthProfileForwarding,
   resolveCliExecutionAuthProfileId,
@@ -20,6 +21,7 @@ import {
 } from "../../agents/delegation-capability.js";
 import { withAdmittedCliCandidate } from "../../agents/embedded-agent-runner/run-entry-cli.js";
 import type { CompactionAccountingFact } from "../../agents/embedded-agent-runner/run/internal-params.js";
+import { AgentHarnessPreflightError } from "../../agents/harness/errors.js";
 import {
   getGeneratedMediaTaskIdsForSessionKey,
   hasNewGeneratedMediaTaskForSessionKey,
@@ -29,6 +31,7 @@ import { assertParticipationRuntime } from "../../agents/participation-ceiling.j
 import { normalizeChatType } from "../../channels/chat-type.js";
 import { resolveCollapsedSessionAuthPinSource } from "../../config/sessions/auth-profile-override-provenance.js";
 import { scheduledNoticePrompt } from "../../infra/scheduled-notice.js";
+import { promptAudioInput } from "../../media/prompt-image-input.js";
 import { shouldPreserveUserFacingSessionStateForInputProvenance } from "../../sessions/input-provenance.js";
 import { isInternalMessageChannel } from "../../utils/message-channel.js";
 import { createAgentLifecycleTerminalBackstop } from "./agent-lifecycle-terminal.js";
@@ -72,6 +75,16 @@ export async function runCliFallbackCandidate(
 ): ReturnType<typeof runCliAgentWithLifecycle> {
   assertParticipationRuntime(readRunOperatorAuthority(params)?.participationCeiling, "cli");
   const turn = params.turn;
+  const audio = promptAudioInput({
+    media: turn.followupRun.media,
+    replyOperation: turn.replyOperation,
+    userTurnTranscriptRecorder: params.userTurnTranscriptRecorder,
+  });
+  if (audio === "recording") {
+    const message =
+      "This CLI cannot send recordings. Choose a model that accepts audio input and try again.";
+    throw new AgentHarnessPreflightError(message, { userMessage: message });
+  }
   const onPreparedBlockReply = turn.opts?.onPreparedBlockReply;
   const onNativeBlockReply: NonNullable<typeof turn.opts>["onBlockReply"] =
     turn.opts?.onBlockReply ??
@@ -281,6 +294,23 @@ export async function runCliFallbackCandidate(
         if (readRunExecutionGrant(params)?.permissionCeiling) {
           current.toolsAllow = narrowToolsAllowToSenderCeiling(current.toolsAllow);
         }
+        const input = audio
+          ? await withAudioUploadPrompt(current, audio, {
+              userTurnTranscriptRecorder: params.userTurnTranscriptRecorder,
+              config: params.runtimeConfig,
+              modelSelectionLocked: params.candidateRun.modelSelectionLocked,
+              agentId: params.candidateRun.agentId,
+              agentDir: params.candidateRun.agentDir,
+              workspaceDir: params.candidateRun.workspaceDir,
+              messageProvider: hookMessageProvider,
+              chatType: turn.sessionCtx.ChatType,
+              sessionKey,
+              provider: params.provider,
+              modelId: params.model,
+              signal: params.runAbortSignal,
+              assertCurrent: assertSettlementCurrent,
+            })
+          : current;
         const candidateResult = await runCliAgentWithLifecycle({
           runId: params.runId,
           lifecycleGeneration: params.lifecycleGeneration,
@@ -398,7 +428,7 @@ export async function runCliFallbackCandidate(
                   })
               : undefined,
           runParams: {
-            ...current,
+            ...input,
             ...readSourceReplyDeliveryRuntime(params.turn.followupRun.run)?.projectSessionPrompt(
               {
                 extraSystemPrompt: params.turn.followupRun.run.extraSystemPrompt,

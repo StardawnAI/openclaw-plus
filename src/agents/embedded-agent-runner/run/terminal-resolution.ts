@@ -216,8 +216,8 @@ export async function resolveEmbeddedRunTerminal(input: {
     shouldContinueInteractiveAcceptedSessionSpawns({ attempt, run: runParams });
   const replyRecoverySuppressed =
     continuationPending ||
-    collectorResultRecorded ||
     input.prepared.replyDeliveryState !== "missing" ||
+    collectorResultRecorded ||
     (!authoredSilenceRequiresResult &&
       ((replyExpectation === "optional" &&
         !textToolCallAttempt &&

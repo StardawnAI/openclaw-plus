@@ -73,9 +73,10 @@ import {
 } from "./openclaw-id/device-token-binding.js";
 import { resolveOpenClawIdOwnerAccount } from "./openclaw-id/owner-account.js";
 import {
+  admitRecordedOpenClawIdPrincipal,
+  browserChannelGuard,
   isOpenClawIdMembershipReady,
   isOpenClawIdProfileMember,
-  isOpenClawIdTunnelPrincipalCurrent,
   readOpenClawIdTunnelPrincipal,
   openclawIdSubjectRolePolicy,
   prepareOpenClawIdTunnelPrincipalLookup,
@@ -319,6 +320,33 @@ export async function assertSignInRemains(
   }
 }
 
+export async function assertProfileSignInRemains(
+  profileId: string,
+  context: OperatorAdmissionContext,
+): Promise<void> {
+  if (profileId === GATEWAY_OWNER_PROFILE_ID) {
+    return;
+  }
+  const identity = await prepareUserProfileIdentity(profileId);
+  try {
+    await assertSignInRemains(identity, context, undefined);
+  } finally {
+    identity.release();
+  }
+}
+
+export async function assertRoleOnlySignInRemains(
+  authority: AdmittedRunOperatorAuthority | undefined,
+  context: OperatorAdmissionContext,
+): Promise<void> {
+  if (authority?.roleOnly) {
+    await assertProfileSignInRemains(
+      authority.profileId,
+      context.resolveGatewayContext?.() ?? context,
+    );
+  }
+}
+
 export async function prepareOperatorAdmission(
   facts: Facts,
   context: OperatorAdmissionContext,
@@ -360,7 +388,7 @@ export async function prepareOperatorAdmission(
         : facts.kind === "recorded"
           ? facts.snapshot.openclawIdPrincipal
           : gateway?.openclawIdPrincipal;
-    if (principal) {
+    if (principal && !browserChannelGuard(principal)) {
       await prepareOpenClawIdTunnelPrincipalLookup().catch(() => {
         throw new GatewayOperatorAccessUnavailableError();
       });
@@ -559,7 +587,7 @@ export function decideOperatorAdmission(facts: Facts, prepared: PreparedOperator
   const live = facts.kind === "live" ? facts.authority : undefined;
   const snapshot = facts.kind === "live" ? facts.authority : facts.snapshot;
   const gateway = facts.kind === "gateway" ? facts.snapshot : undefined;
-  const principal =
+  let principal =
     live?.openclawIdPrincipal ??
     (facts.kind === "recorded" ? facts.snapshot.openclawIdPrincipal : gateway?.openclawIdPrincipal);
   const device = gateway?.device ?? live?.device;
@@ -578,15 +606,24 @@ export function decideOperatorAdmission(facts: Facts, prepared: PreparedOperator
         throw new OperatorRefusalError("sign-in-ended");
       }
       try {
-        if (readOpenClawIdTunnelPrincipal(principal.peerKey) === null) {
+        if (
+          !browserChannelGuard(principal) &&
+          readOpenClawIdTunnelPrincipal(principal.peerKey) === null
+        ) {
           if (config.gateway?.openclawId?.enabled) {
             throw new GatewayOperatorAccessUnavailableError();
           }
           throw new OperatorRefusalError("sign-in-ended");
         }
-        if (!isOpenClawIdTunnelPrincipalCurrent(principal)) {
+        // The turn was admitted on its live channel; work it starts depends only on the grant.
+        const admitted = admitRecordedOpenClawIdPrincipal(principal);
+        if (admitted === null) {
+          throw new GatewayOperatorAccessUnavailableError();
+        }
+        if (!admitted) {
           throw new OperatorRefusalError("sign-in-ended");
         }
+        principal = admitted;
       } catch (error) {
         if (
           error instanceof OperatorRefusalError ||
@@ -830,6 +867,7 @@ export function decideOperatorAdmission(facts: Facts, prepared: PreparedOperator
         (device && paired && publicKey ? { deviceId: device.deviceId, key: publicKey } : undefined),
       deviceScopeCeiling: live?.deviceScopeCeiling,
       authPolicy: source,
+      roleOnly: facts.kind === "person" || live?.roleOnly,
       sharedGeneration: capturedSharedGeneration,
       ingress: live?.ingress,
       scopes,

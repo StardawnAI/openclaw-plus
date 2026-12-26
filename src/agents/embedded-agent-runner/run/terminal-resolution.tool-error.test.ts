@@ -2,7 +2,6 @@ import { expect, it, vi } from "vitest";
 import { makeTextToolResult } from "../../../../test/helpers/text-tool-result.js";
 import { getReplyPayloadMetadata } from "../../../auto-reply/reply-payload.js";
 import { classifyAgentExecResult } from "../../../commands/agent-exec-result.js";
-import { GENERIC_EXTERNAL_RUN_FAILURE_TEXT } from "../../failover/user-copy.js";
 import { resolveSettledTurnFinalizationRequest } from "./incomplete-turn-recovery.js";
 import { toolAssistant } from "./settled-turn-fixtures.test-support.js";
 import { prepareAttempt } from "./terminal-preparation.test-support.js";
@@ -129,7 +128,7 @@ it.each([
 
 const rejectedAudio =
   "We couldn't read the audio input. Please remove or replace the affected audio attachment and try again.";
-const rejectedAudioText = `${GENERIC_EXTERNAL_RUN_FAILURE_TEXT}\n\nError details: ${rejectedAudio}`;
+const rejectedAudioText = `⚠️ OpenClaw couldn’t finish this reply.\n\nError details: ${rejectedAudio}`;
 
 it.each([
   { label: "read-only tool", mutatingAction: false, sourceReplyDeliveryMode: undefined },

@@ -54,7 +54,7 @@ export async function setupCommand(
     selection = { ...opts, workspace: resolved };
   }
   const issue = workspace
-    ? (await import("../wizard/setup.workspace.js")).inspectSetupWorkspacePath(workspace)
+    ? (await import("../infra/workspace-path.js")).inspectWorkspacePath(workspace)
     : undefined;
   if (issue && (!issue.missingLinkTarget || existsSync(resolveConfigPath()))) {
     return rejectWorkspace(opts, runtime, issue.message);

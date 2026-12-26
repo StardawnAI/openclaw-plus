@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { awaitGateBeforeSettlement, createDeferred } from "../../../test/helpers/promise.js";
 import { observeCandidateGoalUsage } from "../../agents/embedded-agent-runner/run-entry-goal-usage.js";
 import { buildEmbeddedAttemptToolRunContext } from "../../agents/embedded-agent-runner/run/attempt-tool-run-context.js";
@@ -12,6 +12,7 @@ import {
   createTestRegistry,
 } from "../../test-utils/channel-plugins.js";
 import { expectNoCalls } from "../../test-utils/mock-call-assertions.js";
+import { getReplyPayloadMetadata } from "../reply-payload.js";
 import type { GetReplyOptions, ReplyPayload } from "../types.js";
 import type { AgentTurnExecutionResult, AgentTurnParams } from "./agent-runner-execution.types.js";
 import { buildEmbeddedRunContext } from "./agent-runner-utils.js";
@@ -774,6 +775,10 @@ describe("executeFollowupTurn lifecycle", () => {
             ? { isError: true, text: expect.not.stringContaining("NO_REPLY") }
             : { text: "" },
       });
+      assert(result.execution.outcome.kind === "rejected");
+      expect(getReplyPayloadMetadata(result.execution.outcome.payload)?.genericRunFailure).toBe(
+        visible || expectation !== "optional" ? true : undefined,
+      );
       expect(fail).toHaveBeenCalledWith("run_failed", failure);
       expect(receipt.agentTurnOwner).toBe(operation);
     },
