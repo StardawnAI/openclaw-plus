@@ -77,7 +77,12 @@ const cronEmbeddedRuntimeLoader = createLazyImportLoader<CronEmbeddedRuntime>(
 export function createCronPromptExecutor(
   params: Omit<
     CronRunExecutionParams,
-    "commandBody" | "isAborted" | "agentVerboseDefault" | "runStartedAt" | "onPromptCompleted"
+    | "commandBody"
+    | "workspaceNotice"
+    | "isAborted"
+    | "agentVerboseDefault"
+    | "runStartedAt"
+    | "onPromptCompleted"
   > & {
     resolvedVerboseLevel: VerboseLevel;
     onPromptCompleted: (run: CronCompletedPromptRun) => void;
@@ -150,15 +155,22 @@ export function createCronPromptExecutor(
       sessionKey: params.runSessionKey,
     });
   const settleBackgroundRecovery = (work: RunModelWorkState) => {
-    for (const receipt of work.cronExecRecoverySessions?.values() ?? []) {
-      if (receipt?.succeeded) {
+    for (const receipt of work.cronExecRecoveryReceipts ?? []) {
+      if (receipt.succeeded) {
         work.pendingCronExecDenial = undefined;
-        work.cronExecRecoverySessions = undefined;
+        work.cronExecRecoveryReceipts = undefined;
         return;
       }
     }
   };
 
+  const resolveCarriedExecDenial = () => {
+    if (trigger !== "cron" || !modelWorkState?.pendingCronExecDenial) {
+      return undefined;
+    }
+    settleBackgroundRecovery(modelWorkState);
+    return modelWorkState.pendingCronExecDenial;
+  };
   const resolveLiveAuth = (provider: string) =>
     resolveProviderIdForAuth(provider, { config: params.cfgWithAgentDefaults }) ===
     resolveProviderIdForAuth(params.liveSelection.provider, {
@@ -166,7 +178,11 @@ export function createCronPromptExecutor(
     })
       ? params.liveSelection
       : undefined;
-  return async (promptText: string, runStartedAt: number): Promise<CronCompletedPromptRun> => {
+  return async (
+    promptText: string,
+    runStartedAt: number,
+    workspaceNotice?: string,
+  ): Promise<CronCompletedPromptRun> => {
     let currentContextSnapshot: CronCompletedPromptRun["currentContextSnapshot"];
     let canReusePreparedSession = preparedSessionAvailable;
     preparedSessionAvailable = false;
@@ -307,7 +323,7 @@ export function createCronPromptExecutor(
         if (work && work !== modelWorkState && modelWorkState?.pendingCronExecDenial) {
           settleBackgroundRecovery(modelWorkState);
           work.pendingCronExecDenial = modelWorkState.pendingCronExecDenial;
-          work.cronExecRecoverySessions = modelWorkState.cronExecRecoverySessions;
+          work.cronExecRecoveryReceipts = modelWorkState.cronExecRecoveryReceipts;
         }
         if (work && trigger === "cron") {
           work.trackCronExecExit = trackCronExecExit;
@@ -390,6 +406,9 @@ export function createCronPromptExecutor(
             messageActionTurnCapability: cronAdmission.messageActionTurnCapability,
             config: params.cfgWithAgentDefaults,
             prompt: promptText,
+            runtimeContextFragments: workspaceNotice
+              ? [{ kind: "runtime-instruction" as const, text: workspaceNotice }]
+              : undefined,
             inputProvenance: params.inputProvenance,
             finalizePromptForResolvedTools,
             model: modelOverride,
@@ -640,6 +659,7 @@ export function createCronPromptExecutor(
         );
       })
       .catch((error: unknown) => {
+        params.onPromptFailure?.(resolveCarriedExecDenial());
         params.lifecycle.capture("error", error);
         throw error;
       })
@@ -669,12 +689,9 @@ export function createCronPromptExecutor(
       model: fallbackResult.model,
     });
     // A background replacement can finish without a poll or a yield wake.
-    if (modelWorkState?.pendingCronExecDenial) {
-      settleBackgroundRecovery(modelWorkState);
-    }
     const completed = {
       runResult: fallbackResult.result,
-      carriedExecDenial: trigger === "cron" ? modelWorkState?.pendingCronExecDenial : undefined,
+      carriedExecDenial: resolveCarriedExecDenial(),
       currentContextSnapshot,
       fallbackProvider: fallbackResult.provider,
       fallbackModel: fallbackResult.model,
