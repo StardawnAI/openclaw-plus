@@ -16,7 +16,10 @@ import { createDeferredEmbeddedRunLifecycleManager } from "../../agents/embedded
 import type { RunModelWorkState } from "../../agents/embedded-agent-runner/run/retry-budget.js";
 import type { FastModeAutoProgressState } from "../../agents/fast-mode.js";
 import { runAgentHarnessBeforeMessageWriteHook } from "../../agents/harness/hook-helpers.js";
-import { scheduledKnowledgeScribeBindings } from "../../agents/knowledge-scribe-scope.js";
+import {
+  scheduledKnowledgeScribeBindings,
+  scheduledScribe,
+} from "../../agents/knowledge-scribe-scope.js";
 import {
   getGeneratedMediaTaskIdsForSessionKey,
   hasNewGeneratedMediaTaskForSessionKey,
@@ -222,6 +225,11 @@ export function createCronPromptExecutor(
       toolsAllow: params.agentPayload?.toolsAllow,
       operatorAuthority: params.operatorAuthority,
     });
+    const ownerSender = params.occurrence.ownerSender?.();
+    const runToolPolicy =
+      scheduledToolPolicy && ownerSender
+        ? { ...scheduledToolPolicy, ownerSender }
+        : scheduledToolPolicy;
     const cronAdmission = prepareCronRunAdmission({
       storeAdmission: params.preRunSessionPersisted ? params.cronSession : undefined,
       scheduledExecution,
@@ -429,7 +437,7 @@ export function createCronPromptExecutor(
             sourceReplyDeliveryMode: sourceDelivery.sourceReplyDeliveryMode,
             requireExplicitMessageTarget: sourceDelivery.messageTool.requireExplicitTarget,
             messageToolFinalByDefault: sourceDelivery.messageTool.finalByDefault,
-            scheduledToolPolicy,
+            scheduledToolPolicy: runToolPolicy,
             onExecutionStarted: (info?: { lifecycleGeneration?: string }) => {
               userTurn.canReadmitRuntime = false;
               return params.onExecutionStarted?.({
@@ -642,7 +650,10 @@ export function createCronPromptExecutor(
         return result;
       },
     };
-    const runEntry = () => runEmbeddedAgentEntry(entryParams);
+    const runEntry = () =>
+      scheduledScribe.run(job.declarationKey?.startsWith("knowledge:scribe:"), () =>
+        runEmbeddedAgentEntry(entryParams),
+      );
     const fallbackResult = await runEntry()
       .catch((error: unknown) => {
         if (
